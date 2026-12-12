@@ -395,11 +395,9 @@ Tarikh          : ${new Date().toLocaleString('ms-MY')}
 }
 
 export function exportPQCSV(res) {
-  const header = 'Q_m3s,Q_CMH,dP_Static_Pa,dP_Total_Pa,dP_System_Pa,Eta_Static_pct,Eta_Total_pct,P_Shaft_W
-';
+  const header = 'Q_m3s,Q_CMH,dP_Static_Pa,dP_Total_Pa,dP_System_Pa,Eta_Static_pct,Eta_Total_pct,P_Shaft_W\n';
   const rows = res.curvePQ
     .map((c) => `${c.Q.toFixed(4)},${c.Qcmh.toFixed(1)},${c.dpStatic.toFixed(2)},${c.dpTotal.toFixed(2)},${c.dpSys.toFixed(2)},${(c.etaS * 100).toFixed(2)},${(c.etaT * 100).toFixed(2)},${c.pShaftW.toFixed(1)}`)
-    .join('
-');
+    .join('\n');
   downloadFile(header + rows, `Lengkung_PQ_${res.configCode}.csv`, 'text/csv;charset=utf-8');
 }
