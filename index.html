@@ -1,209 +1,332 @@
 <!doctype html>
 <html lang="ms">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Makmal Maya Kipas Paksi & Penjana CAD (.STEP)</title>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Studio CAD Kipas Paksi Industri HVAC (v3.0)</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
-    html,body{margin:0;width:100%;height:100%;overflow:hidden;font-family:Inter,system-ui,sans-serif;background:#eef2f7;color:#1f2937}
-    #canvas-container{position:absolute;inset:0}
-    .panel{position:absolute;z-index:10;background:rgba(255,255,255,.96);backdrop-filter:blur(8px);box-shadow:0 12px 32px rgba(15,23,42,.16);border:1px solid rgba(148,163,184,.25)}
-    .scrollbar::-webkit-scrollbar{width:6px}.scrollbar::-webkit-scrollbar-thumb{background:#cbd5e1;border-radius:9px}
-    input[type=range]{accent-color:#0ea5e9}
-    .metric{display:flex;justify-content:space-between;gap:10px;padding:3px 0}.metric strong{color:#34d399}
-    canvas.mini-plot{width:100%;height:110px;border-radius:10px;background:#f8fafc;border:1px solid #dbe3ee}
-    .badge{display:inline-flex;align-items:center;border-radius:999px;padding:2px 8px;font-size:10px;font-weight:700}
-    details>summary{list-style:none;cursor:pointer}
-    details>summary::-webkit-details-marker{display:none}
-    @media(max-width:960px){#leftPanel{width:300px}.right-panel{display:none}}
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; font-family: Inter, system-ui, sans-serif; background: #f8fafc; color: #0f172a; }
+    #canvasWrap { position: fixed; inset: 0; }
+    ::-webkit-scrollbar { width: 5px; height: 5px; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 99px; }
+    input[type="range"] { accent-color: #2563eb; }
+    .panel-glass { background: rgba(255, 255, 255, 0.93); backdrop-filter: blur(10px); border: 1px solid rgba(203, 213, 225, 0.9); box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08); }
+    #rightPanel.expanded { left: 368px !important; width: auto !important; right: 12px !important; }
+    #rightPanel.expanded .charts-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    #rightPanel.expanded canvas.chart-cv { height: 270px !important; }
   </style>
 </head>
-<body>
-  <div id="canvas-container" aria-label="Paparan kipas paksi 3D"></div>
+<body class="select-none">
+  <!-- Kanvas 3D Skrin Penuh -->
+  <div id="canvasWrap"></div>
 
-  <!-- BAR SUDUT PANDANGAN PANTAS -->
-  <div class="panel left-1/2 top-3 -translate-x-1/2 rounded-full px-2 py-1.5 flex items-center gap-1">
-    <button type="button" data-view="iso" class="view-btn rounded-full px-3 py-1 text-[11px] font-bold text-slate-700 hover:bg-sky-100 hover:text-sky-800">Isometrik</button>
-    <button type="button" data-view="front" class="view-btn rounded-full px-3 py-1 text-[11px] font-bold text-slate-700 hover:bg-sky-100 hover:text-sky-800">Depan</button>
-    <button type="button" data-view="side" class="view-btn rounded-full px-3 py-1 text-[11px] font-bold text-slate-700 hover:bg-sky-100 hover:text-sky-800">Sisi</button>
-    <button type="button" data-view="top" class="view-btn rounded-full px-3 py-1 text-[11px] font-bold text-slate-700 hover:bg-sky-100 hover:text-sky-800">Atas</button>
-  </div>
-  <!-- PANEL KIRI: KAWALAN & PRATETAP -->
-  <aside id="leftPanel" class="panel scrollbar left-3 top-3 bottom-3 w-80 rounded-2xl p-4 overflow-y-auto">
-    <div class="mb-3 border-b pb-3">
-      <span class="badge bg-sky-100 text-sky-700">MAKMAL MAYA & CAD</span>
-      <h1 class="mt-1 text-lg font-extrabold text-slate-900">Penjana Kipas Paksi Industri</h1>
-      <p class="text-[11px] text-slate-500">Pelajari profil bilah, segi tiga halaju & jana fail .STEP untuk SWFS.</p>
-    </div>
-
-    <!-- 1. PRATETAP APLIKASI SEBENAR -->
-    <section class="mb-4 rounded-xl bg-slate-50 p-3 border border-slate-200">
-      <h2 class="mb-2 text-xs font-bold text-slate-800">1. Pratetap Aplikasi Sebenar</h2>
-      <div class="grid grid-cols-2 gap-1.5 mb-2">
-        <button type="button" data-preset="pc" class="preset-btn rounded-lg bg-white border border-slate-300 px-2 py-1.5 text-[10px] font-bold text-slate-700 hover:bg-sky-50 hover:border-sky-400">Kipas PC 120mm</button>
-        <button type="button" data-preset="radiator" class="preset-btn rounded-lg bg-white border border-slate-300 px-2 py-1.5 text-[10px] font-bold text-slate-700 hover:bg-sky-50 hover:border-sky-400">Radiator</button>
-        <button type="button" data-preset="hvac" class="preset-btn rounded-lg bg-white border border-slate-300 px-2 py-1.5 text-[10px] font-bold text-slate-700 hover:bg-sky-50 hover:border-sky-400">HVAC Duct</button>
-        <button type="button" data-preset="cooling" class="preset-btn rounded-lg bg-white border border-slate-300 px-2 py-1.5 text-[10px] font-bold text-slate-700 hover:bg-sky-50 hover:border-sky-400">Aliran Bebas</button>
+  <!-- BAR TERAPUNG ATAS (2 BARIS MINIMALIS) -->
+  <header class="fixed top-3 left-[368px] right-3 z-30 flex flex-col items-center gap-1.5 pointer-events-none">
+    <!-- Baris 1: Kamera, Mod Utama, Kunci (A), Laporan, Eksport ▾ & Panduan -->
+    <div class="panel-glass pointer-events-auto flex flex-wrap items-center justify-center gap-1 rounded-2xl px-2.5 py-1.5">
+      <div class="flex items-center gap-0.5 pr-1.5 border-r border-slate-200">
+        <button data-view="iso" class="view-btn rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-bold text-white">Isometrik</button>
+        <button data-view="front" class="view-btn rounded-lg px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100">Depan</button>
+        <button data-view="side" class="view-btn rounded-lg px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100">Sisi</button>
+        <button data-view="top" class="view-btn rounded-lg px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100">Atas</button>
+        <button data-view="back" class="view-btn rounded-lg px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100">Belakang</button>
       </div>
-      <p id="presetNote" class="text-[10px] leading-relaxed text-slate-600">Pilih pratetap untuk melihat bagaimana geometri bilah disesuaikan mengikut beban tekanan.</p>
-    </section>
 
-    <!-- 2. KEADAAN OPERASI & AUTO-TWIST -->
-    <section class="mb-4 rounded-xl bg-sky-50 p-3 border border-sky-100">
-      <h2 class="mb-2 text-xs font-bold text-sky-900">2. Titik Operasi & Aerodinamik</h2>
-      <label class="mb-1 block text-xs">Kelajuan Motor: <b id="valRPM">1450</b> rpm</label>
-      <input id="inpRPM" type="range" min="0" max="3500" step="50" value="1450" class="mb-2 w-full">
-      <label class="mb-1 block text-xs">Sasaran Halaju Aliran (Vz): <b id="valWind">6.0</b> m/s</label>
-      <input id="inpWind" type="range" min="0.5" max="30" step="0.5" value="6" class="mb-3 w-full">
+      <button id="btnSpin" class="rounded-lg px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100">Putar</button>
+      <button id="btnSection" class="rounded-lg px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100">Keratan</button>
+      <button id="btnLockA" class="rounded-lg border border-purple-200 bg-purple-50 px-2.5 py-1 text-[11px] font-bold text-purple-700 hover:bg-purple-100">Kunci (A)</button>
 
-      <label class="flex items-center gap-2 text-xs font-semibold text-sky-900 mb-2">
-        <input id="chkAutoTwist" type="checkbox" checked> Mod Auto-Twist (Free Vortex)
-      </label>
-      <div id="boxAoA">
-        <label class="mb-1 block text-[11px] text-sky-800">Sudut Serangan Sasaran (α): <b id="valAoA">4.0</b>°</label>
-        <input id="inpAoA" type="range" min="0" max="10" step="0.5" value="4" class="w-full">
-      </div>
-      <div id="boxManualTwist" class="hidden mt-2 pt-2 border-t border-sky-200">
-        <label class="mb-1 block text-xs">Root Twist (Manual): <b id="valRootTwist">42</b>°</label>
-        <input id="inpRootTwist" type="range" min="5" max="70" step="1" value="42" class="mb-2 w-full">
-        <label class="mb-1 block text-xs">Tip Twist (Manual): <b id="valTipTwist">16</b>°</label>
-        <input id="inpTipTwist" type="range" min="5" max="50" step="1" value="16" class="w-full">
-      </div>
-    </section>
+      <div class="h-4 w-px bg-slate-200 mx-0.5"></div>
+      <button id="btnReportHTML" class="rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-slate-800">Laporan .HTML</button>
 
-    <!-- 3. GEOMETRI UTAMA ROTOR -->
-    <details open class="mb-3 border-t pt-3">
-      <summary class="text-xs font-bold text-slate-800 flex justify-between items-center mb-2">
-        <span>3. Dimensi Rotor & Bilah</span><span class="text-slate-400">▾</span>
-      </summary>
-      <label class="mb-1 block text-xs">Bilangan Bilah: <b id="valBlades">7</b></label>
-      <input id="inpBlades" type="range" min="3" max="15" step="1" value="7" class="mb-2 w-full">
-      <label class="mb-1 block text-xs">Jejari Hab: <b id="valHub">60</b> mm</label>
-      <input id="inpHub" type="range" min="10" max="150" step="1" value="60" class="mb-2 w-full">
-      <label class="mb-1 block text-xs">Panjang Bilah (Span): <b id="valSpan">160</b> mm</label>
-      <input id="inpSpan" type="range" min="20" max="350" step="1" value="160" class="mb-2 w-full">
-      <label class="mb-1 block text-xs">Kord Pangkal (Root): <b id="valRoot">42</b> mm</label>
-      <input id="inpRoot" type="range" min="10" max="100" step="1" value="42" class="mb-2 w-full">
-      <label class="mb-1 block text-xs">Kembangan Hujung (Taper): <b id="valTaper">1.35</b> x</label>
-      <input id="inpTaper" type="range" min="0.30" max="2.40" step="0.05" value="1.35" class="mb-2 w-full">
-      <label class="mb-1 block text-xs">Kembung Tengah (Mid-Bulge): <b id="valMidBulge">0.00</b> x</label>
-      <input id="inpMidBulge" type="range" min="-0.30" max="1.00" step="0.05" value="0" class="mb-2 w-full">
-      <label class="mb-1 block text-xs">Sapuan Sabit (+Fwd / -Bwd): <b id="valSweep">22</b> mm</label>
-      <input id="inpSweep" type="range" min="-50" max="50" step="1" value="22" class="mb-2 w-full">
-      <label class="mb-1 block text-xs">Mod Lengkungan Sweep:</label>
-      <select id="selSweepMode" class="w-full text-xs border border-slate-300 rounded-lg px-2 py-1 bg-white">
-        <option value="s-curve">Bentuk-S (Industri / HVAC)</option>
-        <option value="c-curve">Sabit Penuh (C-Curve / Kipas PC)</option>
-      </select>
-    </details>
-
-    <!-- 4. PROFIL C4 & GEOMETRI LANJUTAN (INDUSTRI) -->
-    <details class="mb-3 border-t pt-3">
-      <summary class="text-xs font-bold text-slate-800 flex justify-between items-center mb-2">
-        <span>4. Profil C4 & Spesifikasi Industri</span><span class="text-slate-400">▾</span>
-      </summary>
-      <label class="mb-1 block text-xs">Camber Pangkal (Root): <b id="valRootCamber">9</b>%</label>
-      <input id="inpRootCamber" type="range" min="0" max="15" step="1" value="9" class="mb-2 w-full">
-      <label class="mb-1 block text-xs">Camber Hujung (Tip): <b id="valTipCamber">5</b>%</label>
-      <input id="inpTipCamber" type="range" min="0" max="15" step="1" value="5" class="mb-2 w-full">
-      <label class="mb-1 block text-xs">Tebal Pangkal (Root): <b id="valRootThick">12</b>%</label>
-      <input id="inpRootThick" type="range" min="6" max="22" step="1" value="12" class="mb-2 w-full">
-      <label class="mb-1 block text-xs">Tebal Hujung (Tip): <b id="valTipThick">6</b>%</label>
-      <input id="inpTipThick" type="range" min="3" max="12" step="1" value="6" class="mb-2 w-full">
-      <label class="mb-1 block text-xs">Kecondongan Paksi (Axial Lean): <b id="valAxialLean">8</b> mm</label>
-      <input id="inpAxialLean" type="range" min="-30" max="30" step="1" value="8" class="mb-2 w-full">
-      <label class="mb-1 block text-xs">Tebal Min. Trailing Edge: <b id="valTEMin">1.2</b> mm</label>
-      <input id="inpTEMin" type="range" min="0.4" max="3.0" step="0.1" value="1.2" class="mb-2 w-full">
-      <label class="mb-1 block text-xs">Diameter Lubang Aci (Bore): <b id="valShaftBore">20</b> mm</label>
-      <input id="inpShaftBore" type="range" min="0" max="80" step="1" value="20" class="mb-2 w-full">
-      <label class="mb-1 block text-xs">Nisbah Spinner (0 = Hab Rata): <b id="valSpinnerRatio">1.2</b> x</label>
-      <input id="inpSpinnerRatio" type="range" min="0" max="2.0" step="0.1" value="1.2" class="mb-2 w-full">
-      <label class="flex items-center gap-2 text-xs mt-1"><input id="chkTipTrim" type="checkbox" checked> Concentric Tip Trimming</label>
-    </details>
-
-    <!-- PAPARAN -->
-    <section class="mb-3 border-t pt-3">
-      <label class="mb-1.5 flex items-center gap-2 text-xs font-semibold text-sky-800"><input id="chkSpin" type="checkbox"> Putarkan Rotor (Animasi)</label>
-      <label class="mb-1.5 flex items-center gap-2 text-xs"><input id="chkRibs" type="checkbox" checked> Papar Keratan Bilah (Ribs)</label>
-      <label class="mb-1.5 flex items-center gap-2 text-xs"><input id="chkDuct" type="checkbox" checked> Paparkan Selongsong (Visual Sahaja)</label>
-      <label class="mb-1.5 flex items-center gap-2 text-xs"><input id="chkAxis" type="checkbox" checked> Paksi & Arah Aliran</label>
-      <label class="flex items-center gap-2 text-xs"><input id="chkPhysical" type="checkbox"> Animasi Laju Fizikal</label>
-    </section>
-
-    <!-- EKSPORT CAD & PANDUAN SWFS -->
-    <div class="border-t pt-3">
-      <p class="mb-2 text-[11px] font-bold text-slate-800">Eksport Pepejal CAD (SolidWorks)</p>
-      <div class="grid grid-cols-2 gap-2 mb-2">
-        <button type="button" id="btnExportBladeSTEP" class="rounded-lg bg-indigo-600 px-2 py-2 text-[10px] font-bold text-white hover:bg-indigo-700 disabled:opacity-50">STEP: Satu Bilah</button>
-        <button type="button" id="btnExportRotorSTEP" class="rounded-lg bg-violet-700 px-2 py-2 text-[10px] font-bold text-white hover:bg-violet-800 disabled:opacity-50">STEP: Rotor</button>
-      </div>
-      <p id="cadStatus" class="mb-2 text-[10px] text-indigo-700 font-semibold hidden"></p>
-
-      <button type="button" id="btnSWFSSheet" class="w-full mb-3 rounded-lg bg-emerald-600 px-3 py-2 text-[11px] font-bold text-white hover:bg-emerald-700">
-        Panduan Tetapan SWFS (.txt)
-      </button>
-
-      <details>
-        <summary class="text-[10px] font-bold text-slate-500 mb-1.5">Eksport Mesh Alternatif (STL / OBJ) ▾</summary>
-        <div class="grid grid-cols-2 gap-1.5">
-          <button type="button" id="btnExportBladeSTL" class="rounded bg-sky-600 px-2 py-1.5 text-[10px] font-bold text-white">STL: Bilah</button>
-          <button type="button" id="btnExportRotorSTL" class="rounded bg-slate-800 px-2 py-1.5 text-[10px] font-bold text-white">STL: Rotor</button>
-          <button type="button" id="btnExportBladeOBJ" class="rounded bg-teal-600 px-2 py-1.5 text-[10px] font-bold text-white">OBJ: Bilah</button>
-          <button type="button" id="btnExportRotorOBJ" class="rounded bg-emerald-800 px-2 py-1.5 text-[10px] font-bold text-white">OBJ: Rotor</button>
+      <!-- Menu Dropdown Eksport ▾ -->
+      <div class="relative">
+        <button id="btnExportMenu" class="rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-blue-700">Eksport ▾</button>
+        <div id="exportMenu" class="hidden absolute right-0 mt-1.5 w-56 rounded-xl bg-white p-1.5 shadow-2xl border border-slate-200 text-left z-50">
+          <div class="px-2 py-1 text-[9.5px] font-extrabold uppercase text-slate-400">CAD Pepejal (.STEP — Unit mm)</div>
+          <button id="expStepCFD" class="w-full text-left rounded-lg px-2.5 py-1.5 text-[11px] font-bold text-blue-700 hover:bg-blue-50">★ STEP: Himpunan CFD (Multi-Body)</button>
+          <button id="expStepRotor" class="w-full text-left rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100">STEP: Rotor Sahaja</button>
+          <button id="expStepBlade" class="w-full text-left rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100">STEP: Satu Bilah C4</button>
+          <button id="expStepDuct" class="w-full text-left rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100">STEP: Selongsong + OGV</button>
+          <div class="my-1 border-t border-slate-100"></div>
+          <div class="px-2 py-1 text-[9.5px] font-extrabold uppercase text-slate-400">Mesh 3D Print &amp; Data</div>
+          <button id="expStlRotor" class="w-full text-left rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100">STL: Rotor (Cetakan 3D)</button>
+          <button id="expStlDuct" class="w-full text-left rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100">STL: Selongsong + OGV</button>
+          <button id="expCsvPQ" class="w-full text-left rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100">CSV: Data Lengkung P-Q</button>
+          <button id="expTxtSWFS" class="w-full text-left rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100">TXT: Ringkasan SWFS</button>
         </div>
-      </details>
-    </div>
-  </aside>
-
-  <!-- PANEL KANAN ATAS: PROFIL C4 & SEGI TIGA HALAJU -->
-  <aside class="panel right-panel right-3 top-3 w-72 rounded-2xl p-3.5">
-    <div class="flex items-center justify-between border-b pb-1.5">
-      <h2 class="text-xs font-bold text-slate-900">Keratan C4 & Segi Tiga Halaju</h2>
-      <select id="selStation" class="text-[10px] border rounded px-1 py-0.5 bg-slate-50 font-semibold">
-        <option value="0">Pangkal (Root)</option>
-        <option value="0.5" selected>Tengah (Mid)</option>
-        <option value="1">Hujung (Tip)</option>
-      </select>
-    </div>
-    <canvas id="airfoilCanvas" width="520" height="200" class="mini-plot mt-2"></canvas>
-    <div id="airfoilInfo" class="mt-1.5 text-[10px] text-slate-600 leading-tight"></div>
-
-    <h3 class="mt-3 mb-1 text-[11px] font-bold text-slate-800">Segi Tiga Halaju (U, Vz, W)</h3>
-    <canvas id="velCanvas" width="520" height="200" class="mini-plot"></canvas>
-    <div id="aeroAlerts" class="mt-2 space-y-1 text-[10px]"></div>
-  </aside>
-
-  <!-- PANEL KANAN BAWAH: METRIK AERODINAMIK -->
-  <aside class="panel right-panel bottom-3 right-3 w-72 rounded-2xl bg-slate-950 p-3.5 font-mono text-[11px] text-slate-300">
-    <div class="mb-1.5 flex items-center justify-between border-b border-slate-700 pb-1.5">
-      <h2 class="font-bold text-white">Parameter Aerodinamik</h2>
-      <span id="badgeMode" class="badge bg-emerald-900 text-emerald-300">FREE VORTEX</span>
-    </div>
-    <div class="metric"><span>Diameter Rotor</span><strong id="outDiameter">0.000 m</strong></div>
-    <div class="metric"><span>Kadar Aliran (Q)</span><strong id="outFlow">0.000 m³/s</strong></div>
-    <div class="metric"><span>Laju Hujung (Utip)</span><strong id="outTipSpeed">0.00 m/s</strong></div>
-    <div class="metric"><span>Pekali Aliran (φ)</span><strong id="outPhi">0.000</strong></div>
-    <div class="metric"><span>Solidity (Mid)</span><strong id="outSolidity">0.0%</strong></div>
-    <div class="metric"><span>Sudut Root ➔ Tip</span><strong id="outTwistRange">0° ➔ 0°</strong></div>
-  </aside>
-
-  <!-- MODAL PANDUAN TETAPAN SWFS -->
-  <div id="swfsModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
-    <div class="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-5 border border-slate-200">
-      <div class="flex justify-between items-center border-b pb-2 mb-3">
-        <h2 class="text-sm font-extrabold text-slate-900">Panduan Tetapan SolidWorks Flow Simulation (SWFS)</h2>
-        <button id="btnCloseModal" class="text-slate-400 hover:text-slate-700 font-bold text-lg">&times;</button>
       </div>
-      <pre id="swfsContent" class="bg-slate-950 text-emerald-300 p-3 rounded-xl text-[11px] font-mono overflow-x-auto max-h-80 leading-relaxed"></pre>
-      <div class="mt-4 flex justify-end gap-2">
-        <button id="btnCopySWFS" class="rounded-lg bg-slate-200 px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-300">Salin Teks</button>
-        <button id="btnDownloadSWFS" class="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700">Muat Turun (.txt)</button>
+
+      <button id="btnGuide" class="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-50">Panduan ↗</button>
+    </div>
+
+    <!-- Baris 2: Togol Lapisan Fizik 3D + Lencana Status Tunggal -->
+    <div class="panel-glass pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 rounded-full px-3 py-1 text-[10.5px]">
+      <label class="flex items-center gap-1 cursor-pointer font-semibold text-slate-700"><input id="togHeatmap" type="checkbox" class="accent-blue-600" /> Peta Stall</label>
+      <label class="flex items-center gap-1 cursor-pointer font-semibold text-slate-700"><input id="togRibs" type="checkbox" checked class="accent-blue-600" /> Ribs</label>
+      <label class="flex items-center gap-1 cursor-pointer font-semibold text-slate-700"><input id="togFlow" type="checkbox" checked class="accent-blue-600" /> Aliran Udara</label>
+      <label class="flex items-center gap-1 cursor-pointer font-semibold text-slate-700"><input id="togMRF" type="checkbox" class="accent-cyan-600" /> Zon MRF</label>
+      <label class="flex items-center gap-1 cursor-pointer font-semibold text-slate-700"><input id="togDuct" type="checkbox" checked class="accent-blue-600" /> Selongsong</label>
+      <span id="statusPill" class="ml-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10.5px] font-extrabold text-emerald-700">● Seimbang</span>
+      <span id="cadToast" class="hidden rounded-full bg-blue-600 px-2.5 py-0.5 text-[10px] font-bold text-white"></span>
+    </div>
+  </header>
+
+  <!-- PANEL KAWALAN KIRI (4-TAB ALIRAN KERJA JURUTERA) -->
+  <aside class="panel-glass fixed top-3 left-3 bottom-3 z-30 w-[344px] rounded-2xl p-3.5 flex flex-col gap-2.5 overflow-hidden">
+    <div class="flex items-start justify-between gap-2">
+      <div>
+        <div class="text-[9.5px] font-extrabold uppercase tracking-wider text-blue-600">STUDIO CAD &amp; MAKMAL SWFS • v3.0</div>
+        <h1 class="text-base font-extrabold text-slate-900 leading-tight">Kipas Paksi Industri HVAC</h1>
       </div>
+      <span id="badgeCustom" class="hidden rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-extrabold text-amber-800">Tersuai</span>
+    </div>
+
+    <!-- 4 Tab Kiri -->
+    <div class="grid grid-cols-4 gap-1 rounded-xl bg-slate-100 p-1 border border-slate-200 text-[11px]">
+      <button id="tabRotor" class="rounded-lg bg-white py-1.5 font-extrabold text-blue-700 shadow-sm">1. Rotor</button>
+      <button id="tabBlade" class="rounded-lg py-1.5 font-bold text-slate-600 hover:text-slate-900">2. Bilah</button>
+      <button id="tabOps" class="rounded-lg py-1.5 font-bold text-slate-600 hover:text-slate-900">3. Operasi</button>
+      <button id="tabTest" class="rounded-lg py-1.5 font-bold text-slate-600 hover:text-slate-900">4. Uji</button>
+    </div>
+
+    <!-- Kandungan Boleh Tatal -->
+    <div class="flex-1 overflow-y-auto pr-1 space-y-3">
+      <!-- TAB 1: ROTOR & PRATETAP -->
+      <div id="paneRotor" class="space-y-3">
+        <div class="rounded-xl bg-slate-50 p-2.5 border border-slate-200 space-y-2">
+          <div class="text-[11px] font-extrabold text-slate-800">Pratetap Industri HVAC (50 Hz IEC)</div>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button data-preset="ahu500" class="preset-btn rounded-lg border border-blue-500 bg-blue-600 px-2 py-1.5 text-left text-[10.5px] font-bold text-white">
+              <div>AHU Vane-Axial</div><div class="text-[9px] opacity-85">Ø500 • 1450 RPM</div>
+            </button>
+            <button data-preset="jet400" class="preset-btn rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-left text-[10.5px] font-bold text-slate-700 hover:border-blue-400">
+              <div>Jet Fan Terowong</div><div class="text-[9px] text-slate-500">Ø400 • 2900 RPM</div>
+            </button>
+            <button data-preset="exhaust750" class="preset-btn rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-left text-[10.5px] font-bold text-slate-700 hover:border-blue-400">
+              <div>Ekzos Kilang</div><div class="text-[9px] text-slate-500">Ø750 • 960 RPM</div>
+            </button>
+            <button data-preset="condenser450" class="preset-btn rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-left text-[10.5px] font-bold text-slate-700 hover:border-blue-400">
+              <div>Kondenser Padat</div><div class="text-[9px] text-slate-500">Ø450 • 1450 RPM</div>
+            </button>
+          </div>
+          <div class="rounded-lg bg-white border border-blue-100 p-2">
+            <div class="flex items-center justify-between gap-1">
+              <span id="presetTitle" class="text-[11px] font-extrabold text-blue-900"></span>
+              <span id="presetCat" class="rounded bg-blue-50 px-1.5 py-0.5 text-[9px] font-bold text-blue-700"></span>
+            </div>
+            <p id="presetNote" class="mt-0.5 text-[10px] text-slate-600 leading-snug"></p>
+          </div>
+        </div>
+
+        <div class="rounded-xl border border-slate-200 p-2.5 space-y-2">
+          <div class="text-[11px] font-extrabold text-slate-800">Bahan Rotor &amp; Had Struktur</div>
+          <select id="selMaterial" class="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-bold">
+            <option value="al6061">Aluminium 6061-T6 (ρ 2700, σy 240 MPa)</option>
+            <option value="al_adc12">Aluminium Tuang ADC12 (ρ 2740, σy 150 MPa)</option>
+            <option value="pa66gf30">Poliamida PA66-GF30 (ρ 1360, σy 110 MPa)</option>
+            <option value="sla_resin">Resin Kejuruteraan SLA (ρ 1180, σy 55 MPa)</option>
+          </select>
+          <p id="matNote" class="text-[10px] text-slate-500"></p>
+        </div>
+
+        <div class="rounded-xl border border-slate-200 p-2.5 space-y-2">
+          <div class="text-[11px] font-extrabold text-slate-800">Dimensi Utama Rotor</div>
+          <div><div class="flex justify-between text-[11px]"><span>Jejari Hab (r<sub>hub</sub>):</span><strong id="valHubRadius">105 mm</strong></div><input id="inpHubRadius" type="range" min="45" max="200" step="5" value="105" class="w-full" /></div>
+          <div><div class="flex justify-between text-[11px]"><span>Panjang Bilah (Span):</span><strong id="valSpan">145 mm</strong></div><input id="inpSpan" type="range" min="65" max="300" step="5" value="145" class="w-full" /></div>
+          <div><div class="flex justify-between text-[11px]"><span>Bilangan Bilah (Z):</span><strong id="valBlades">7</strong></div><input id="inpBlades" type="range" min="3" max="15" step="1" value="7" class="w-full" /></div>
+          <div><div class="flex justify-between text-[11px]"><span>Kord Pangkal (Root):</span><strong id="valRootChord">68 mm</strong></div><input id="inpRootChord" type="range" min="24" max="140" step="2" value="68" class="w-full" /></div>
+          <div class="grid grid-cols-2 gap-2">
+            <div><div class="flex justify-between text-[10.5px]"><span>Taper:</span><strong id="valTaper">1.15×</strong></div><input id="inpTaper" type="range" min="0.55" max="1.80" step="0.05" value="1.15" class="w-full" /></div>
+            <div><div class="flex justify-between text-[10.5px]"><span>Mid-Bulge:</span><strong id="valMidBulge">0.12×</strong></div><input id="inpMidBulge" type="range" min="-0.20" max="0.50" step="0.02" value="0.12" class="w-full" /></div>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div><div class="flex justify-between text-[10.5px]"><span>Spinner:</span><strong id="valSpinnerRatio">1.1×</strong></div><input id="inpSpinnerRatio" type="range" min="0" max="1.8" step="0.1" value="1.1" class="w-full" /></div>
+            <div><div class="flex justify-between text-[10.5px]"><span>Lubang Aci:</span><strong id="valShaftBore">28 mm</strong></div><input id="inpShaftBore" type="range" min="0" max="80" step="2" value="28" class="w-full" /></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 2: BILAH & PROFIL C4 -->
+      <div id="paneBlade" class="hidden space-y-3">
+        <div class="rounded-xl bg-blue-50/70 border border-blue-200 p-2.5 space-y-2">
+          <div class="text-[11px] font-extrabold text-blue-900">Pilinan Geometri Bilah (Terasing dari RPM Ujian)</div>
+          <label class="flex items-center gap-2 text-[11px] font-bold text-blue-900 cursor-pointer">
+            <input id="chkAutoTwist" type="checkbox" checked class="accent-blue-600" /> Auto-Twist Free Vortex (Titik Reka Bentuk)
+          </label>
+          <div id="boxDesignTwist" class="space-y-1.5">
+            <div><div class="flex justify-between text-[11px]"><span>RPM Reka Bentuk:</span><strong id="valDesignRPM">1450 rpm</strong></div><input id="inpDesignRPM" type="range" min="500" max="3200" step="50" value="1450" class="w-full" /></div>
+            <div><div class="flex justify-between text-[11px]"><span>Halaju V<sub>z</sub> Reka Bentuk:</span><strong id="valDesignVz">11.5 m/s</strong></div><input id="inpDesignVz" type="range" min="3.0" max="28.0" step="0.5" value="11.5" class="w-full" /></div>
+            <div><div class="flex justify-between text-[11px]"><span>Sudut Serangan (α<sub>des</sub>):</span><strong id="valDesignAoA">4.5°</strong></div><input id="inpDesignAoA" type="range" min="1.5" max="9.5" step="0.5" value="4.5" class="w-full" /></div>
+          </div>
+          <div id="boxManualTwist" class="hidden space-y-1.5">
+            <div><div class="flex justify-between text-[11px]"><span>Root Twist:</span><strong id="valRootTwist">44°</strong></div><input id="inpRootTwist" type="range" min="15" max="70" step="1" value="44" class="w-full" /></div>
+            <div><div class="flex justify-between text-[11px]"><span>Tip Twist:</span><strong id="valTipTwist">20°</strong></div><input id="inpTipTwist" type="range" min="8" max="50" step="1" value="20" class="w-full" /></div>
+          </div>
+        </div>
+
+        <div class="rounded-xl border border-slate-200 p-2.5 space-y-2">
+          <div class="text-[11px] font-extrabold text-slate-800">Geometri 3D Sweep &amp; Lean</div>
+          <select id="selSweepMode" class="w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-bold">
+            <option value="s-curve">Bentuk-S (S-Curve Industri HVAC)</option>
+            <option value="c-curve">Sabit Penuh (C-Curve Monotonik)</option>
+            <option value="straight">Lurus (Straight — Tanpa Sweep)</option>
+          </select>
+          <div><div class="flex justify-between text-[11px]"><span>Sapuan (+Fwd / -Bwd):</span><strong id="valSweep">26 mm</strong></div><input id="inpSweep" type="range" min="-50" max="80" step="1" value="26" class="w-full" /></div>
+          <div><div class="flex justify-between text-[11px]"><span>Kecondongan (Axial Lean):</span><strong id="valAxialLean">6 mm</strong></div><input id="inpAxialLean" type="range" min="-30" max="30" step="1" value="6" class="w-full" /></div>
+        </div>
+
+        <div class="rounded-xl border border-slate-200 p-2.5 space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-[11px] font-extrabold text-slate-800">Profil Aerofoil C4 &amp; Stesen 2D</span>
+            <select id="selStationIdx" class="rounded border border-slate-300 px-1.5 py-0.5 text-[10px] font-bold">
+              <option value="0">Root (6%)</option>
+              <option value="4" selected>Mid (50%)</option>
+              <option value="8">Tip (94%)</option>
+            </select>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div><div class="flex justify-between text-[10.5px]"><span>Camber Root:</span><strong id="valRootCamber">8.0%</strong></div><input id="inpRootCamber" type="range" min="1" max="14" step="0.5" value="8" class="w-full" /></div>
+            <div><div class="flex justify-between text-[10.5px]"><span>Camber Tip:</span><strong id="valTipCamber">4.5%</strong></div><input id="inpTipCamber" type="range" min="0.5" max="12" step="0.5" value="4.5" class="w-full" /></div>
+            <div><div class="flex justify-between text-[10.5px]"><span>Tebal Root:</span><strong id="valRootThick">12.0%</strong></div><input id="inpRootThick" type="range" min="5" max="20" step="0.5" value="12" class="w-full" /></div>
+            <div><div class="flex justify-between text-[10.5px]"><span>Tebal Tip:</span><strong id="valTipThick">6.0%</strong></div><input id="inpTipThick" type="range" min="3" max="12" step="0.5" value="6" class="w-full" /></div>
+          </div>
+          <div><div class="flex justify-between text-[11px]"><span>Tebal Min. Trailing Edge (DFM):</span><strong id="valTEMin">1.5 mm</strong></div><input id="inpTEMin" type="range" min="0.6" max="3.5" step="0.1" value="1.5" class="w-full" /></div>
+          <label class="flex items-center gap-2 text-[11px] font-semibold text-slate-700 cursor-pointer"><input id="chkTipTrim" type="checkbox" checked class="accent-blue-600" /> Concentric Tip Trimming (Potongan Sepusat)</label>
+        </div>
+      </div>
+
+      <!-- TAB 3: OPERASI, RINTANGAN SISTEM & OGV -->
+      <div id="paneOps" class="hidden space-y-3">
+        <div class="rounded-xl bg-amber-50/70 border border-amber-200 p-2.5 space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-[11px] font-extrabold text-amber-900">Kelajuan Ujian VFD (Hukum Afiniti)</span>
+            <div class="flex gap-1">
+              <button data-rpm="960" class="rpm-quick-btn rounded bg-white border border-amber-300 px-1.5 py-0.5 text-[9.5px] font-bold text-amber-900 hover:bg-amber-100">960</button>
+              <button data-rpm="1450" class="rpm-quick-btn rounded bg-white border border-amber-300 px-1.5 py-0.5 text-[9.5px] font-bold text-amber-900 hover:bg-amber-100">1450</button>
+              <button data-rpm="2900" class="rpm-quick-btn rounded bg-white border border-amber-300 px-1.5 py-0.5 text-[9.5px] font-bold text-amber-900 hover:bg-amber-100">2900</button>
+            </div>
+          </div>
+          <div><div class="flex justify-between text-[11px]"><span>RPM Operasi Ujian:</span><strong id="valTestRPM">1450 rpm</strong></div><input id="inpTestRPM" type="range" min="400" max="3400" step="20" value="1450" class="w-full" /></div>
+          <div><div class="flex justify-between text-[11px]"><span>Rintangan Saluran (K<sub>sys</sub>):</span><strong id="valKSys">85 Pa/(m³/s)²</strong></div><input id="inpKSys" type="range" min="5" max="450" step="5" value="85" class="w-full" /></div>
+          <div><div class="flex justify-between text-[11px]"><span>Kelegaan Hujung (Tip Gap):</span><strong id="valTipClearance">2.0 mm</strong></div><input id="inpTipClearance" type="range" min="1.0" max="10.0" step="0.2" value="2.0" class="w-full" /></div>
+        </div>
+
+        <div class="rounded-xl border border-slate-200 p-2.5 space-y-2">
+          <div class="text-[11px] font-extrabold text-slate-800">Topang Stator / Outlet Guide Vanes (OGV)</div>
+          <select id="selStatorMode" class="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-bold">
+            <option value="ogv">OGV Berlengkungan (Pulih Tekanan Pusaran)</option>
+            <option value="struts">Topang Lurus (Sokong Motor Sahaja)</option>
+            <option value="none">Tiada Stator (Tube-Axial Bebas)</option>
+          </select>
+          <div id="wrapStatorDetail" class="space-y-2 pt-1">
+            <div><div class="flex justify-between text-[11px]"><span>Bilangan Bilah Stator (S):</span><strong id="valStatorCount">9</strong></div><input id="inpStatorCount" type="range" min="3" max="15" step="1" value="9" class="w-full" /></div>
+            <div><div class="flex justify-between text-[11px]"><span>Kord Stator / OGV:</span><strong id="valStatorChord">65 mm</strong></div><input id="inpStatorChord" type="range" min="20" max="120" step="2" value="65" class="w-full" /></div>
+            <div><div class="flex justify-between text-[11px]"><span>Jarak Paksi (Axial Gap):</span><strong id="valAxialGap">45 mm</strong></div><input id="inpAxialGap" type="range" min="14" max="120" step="2" value="45" class="w-full" /></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 4: UJI & BEDAH FENOMENA (CABARAN MINI) -->
+      <div id="paneTest" class="hidden space-y-3">
+        <div class="rounded-xl border border-slate-200 p-2.5 space-y-2">
+          <div class="text-[11px] font-extrabold text-slate-800">Pemboleh Ubah Graf Trade-Off</div>
+          <select id="selSensVar" class="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-bold">
+            <option value="sweep">Sapuan Bilah (Sweep) vs Bunyi (dBA)</option>
+            <option value="stator">Mod Stator (OGV vs Topang vs Tiada)</option>
+            <option value="rpm">RPM Ujian vs Kuasa Aci (Hukum Afiniti)</option>
+            <option value="axialGap">Jarak Paksi Rotor–Stator vs Bunyi RSI</option>
+            <option value="blades">Bilangan Bilah (Z) vs Kecekapan ηs</option>
+          </select>
+        </div>
+        <div class="text-[11px] font-extrabold text-slate-800 px-0.5">Cabaran Mini &amp; Eksperimen Paradoks</div>
+        <div id="challengeList" class="space-y-2"></div>
+      </div>
+    </div>
+
+    <div id="footerConfigCode" class="pt-1.5 border-t border-slate-200 text-[10px] font-mono text-slate-500 truncate"></div>
+  </aside>
+
+  <!-- PANEL TELEMETRI & GRAF KANAN (BOLEH DIBESARKAN LAYAR LEBAR) -->
+  <aside id="rightPanel" class="panel-glass fixed top-[92px] right-3 bottom-3 z-20 w-[330px] rounded-2xl p-3 flex flex-col gap-2 overflow-y-auto transition-all">
+    <div class="flex items-center justify-between">
+      <span class="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-500">Telemetri Langsung • v3.0</span>
+      <button id="btnExpandCharts" class="rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[10.5px] font-bold text-slate-700 hover:bg-blue-50 hover:text-blue-700">⤢ Besarkan</button>
+    </div>
+
+    <!-- 6 Kad KPI Gelap -->
+    <div class="grid grid-cols-2 gap-1.5">
+      <div class="rounded-xl bg-slate-900 p-2 text-white">
+        <div class="text-[9.5px] font-bold text-slate-400">Aliran Operasi (Q)</div>
+        <div id="kpiFlow" class="text-sm font-extrabold font-mono text-sky-400">0.00 m³/s</div>
+        <div id="kpiFlowSub" class="text-[9.5px] text-slate-300">0 CMH</div>
+      </div>
+      <div class="rounded-xl bg-slate-900 p-2 text-white">
+        <div class="text-[9.5px] font-bold text-slate-400">Tekanan Statik (ΔPs)</div>
+        <div id="kpiPressure" class="text-sm font-extrabold font-mono text-emerald-400">0 Pa</div>
+        <div id="kpiPressureSub" class="text-[9.5px] text-slate-300">OGV +0 Pa</div>
+      </div>
+      <div class="rounded-xl bg-slate-900 p-2 text-white">
+        <div class="text-[9.5px] font-bold text-slate-400">Kecekapan ηs / ηt</div>
+        <div id="kpiEff" class="text-sm font-extrabold font-mono text-amber-300">0%</div>
+        <div id="kpiEffSub" class="text-[9.5px] text-slate-300">ηt 0%</div>
+      </div>
+      <div class="rounded-xl bg-slate-900 p-2 text-white">
+        <div class="text-[9.5px] font-bold text-slate-400">Kuasa &amp; SFP</div>
+        <div id="kpiPower" class="text-sm font-extrabold font-mono text-white">0.00 kW</div>
+        <div id="kpiPowerSub" class="text-[9.5px] text-slate-300">SFP 0</div>
+      </div>
+      <div class="rounded-xl bg-slate-900 p-2 text-white">
+        <div class="text-[9.5px] font-bold text-slate-400">Akustik (1m) &amp; RSI</div>
+        <div id="kpiNoise" class="text-sm font-extrabold font-mono text-rose-300">0.0 dBA</div>
+        <div id="kpiNoiseSub" class="text-[9.5px] text-slate-300">BPF 0 Hz</div>
+      </div>
+      <div class="rounded-xl bg-slate-900 p-2 text-white">
+        <div class="text-[9.5px] font-bold text-slate-400">Struktur (SF) &amp; Jisim</div>
+        <div id="kpiSfp" class="text-sm font-extrabold font-mono text-cyan-300">0.0×</div>
+        <div id="kpiSfpSub" class="text-[9.5px] text-slate-300">0.0 MPa</div>
+      </div>
+    </div>
+
+    <!-- Bar Perbandingan Delta Kunci (A) -->
+    <div id="deltaBanner" class="hidden rounded-xl border border-purple-200 bg-purple-50 px-2.5 py-1.5 text-[10px] font-bold text-purple-900"></div>
+
+    <!-- Kotak Naratif Sebab-Akibat -->
+    <div id="narrativeBox" class="rounded-xl bg-blue-50/80 border border-blue-200/80 p-2 text-[10.5px] text-slate-700 leading-snug"></div>
+
+    <!-- Kotak Diagnostik -->
+    <div id="diagBox" class="rounded-xl border border-emerald-200 bg-emerald-50 p-2 text-[10px] leading-snug space-y-1"></div>
+
+    <!-- Pasangan Graf Konteks 2D -->
+    <div class="charts-grid space-y-2">
+      <div class="rounded-xl border border-slate-200 bg-white p-2">
+        <div id="chartTitleTop" class="text-[10.5px] font-extrabold text-slate-800 mb-1">Lengkung P-Q</div>
+        <canvas id="canvasChartTop" class="chart-cv w-full h-[155px] cursor-crosshair"></canvas>
+      </div>
+      <div class="rounded-xl border border-slate-200 bg-white p-2">
+        <div id="chartTitleBot" class="text-[10.5px] font-extrabold text-slate-800 mb-1">Kecekapan</div>
+        <canvas id="canvasChartBot" class="chart-cv w-full h-[145px] cursor-crosshair"></canvas>
+      </div>
+    </div>
+    <div id="chartReadout" class="rounded-lg bg-slate-100 px-2 py-1 text-[10px] font-mono text-slate-700"></div>
+  </aside>
+
+  <!-- MODAL PANDUAN CEPAT & ALIRAN SWFS -->
+  <div id="guideModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
+    <div class="w-full max-w-xl rounded-2xl bg-white p-5 shadow-2xl border border-slate-200 space-y-3 text-xs text-slate-700">
+      <div class="flex items-center justify-between border-b pb-2">
+        <h2 class="text-sm font-extrabold text-slate-900">Panduan Studio CAD Kipas HVAC &amp; Validasi SWFS</h2>
+        <button id="btnCloseGuide" class="rounded-lg px-2 py-1 font-bold text-slate-500 hover:bg-slate-100">Tutup ✕</button>
+      </div>
+      <ol class="list-decimal pl-5 space-y-1.5 leading-relaxed">
+        <li><strong>Aliran Kerja 4-Tab:</strong> Mulakan dengan memilih pratetap 50 Hz di <em>Tab 1 (Rotor)</em>, tala profil C4 &amp; sweep di <em>Tab 2 (Bilah)</em>, uji Hukum Afiniti serta mod <strong>OGV vs Topang Lurus</strong> di <em>Tab 3 (Operasi)</em>, dan jalankan eksperimen di <em>Tab 4 (Uji)</em>.</li>
+        <li><strong>Perbandingan A/B dengan <code>Kunci (A)</code>:</strong> Klik <code>Kunci (A)</code> pada reka bentuk asal sebelum menukar parameter—lengkung rujukan ungu putus-putus dan bacaan delta akan muncul automatik.</li>
+        <li><strong>Eksport Multi-Body <code>.STEP</code> ke SWFS:</strong> Klik <code>Eksport ▾ → STEP: Himpunan CFD (Multi-Body)</code>. Buka dalam SolidWorks (unit mm), nyahaktifkan (<em>Disable Solid</em>) pada Jasad 3 (Silinder MRF) dalam <em>Component Control</em>, dan tetapkan <em>Local Rotating Region</em> mengikut nilai <strong>ω (rad/s)</strong> daripada <code>Laporan .HTML</code>.</li>
+      </ol>
     </div>
   </div>
 
   <script type="module" src="/main.js"></script>
-  <script type="module" src="/paramExporter.js"></script>
 </body>
 </html>

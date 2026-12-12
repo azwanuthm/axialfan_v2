@@ -1,7 +1,16 @@
+// Web Worker OpenCascade WASM (Replicad) — Eksport Pepejal .STEP Multi-Body Sedia SWFS (Unit: mm)
 import opencascade from 'replicad-opencascadejs/src/replicad_single.js';
 import opencascadeWasm from 'replicad-opencascadejs/src/replicad_single.wasm?url';
-import { setOC, draw, Plane, makeCylinder } from 'replicad';
-import { c4Surfaces, transformSectionPoint, getStationAero, getChord, lerp, clamp } from './fanMath.js';
+import { setOC, draw, Plane, makeCylinder, makeCompound } from 'replicad';
+import {
+  c4Surfaces,
+  transformSectionPoint,
+  getChord,
+  getHubDepthMm,
+  getStatorSection3D,
+  lerp,
+  clamp
+} from './fanMath.js';
 
 let ocLoaded = false;
 
@@ -20,55 +29,50 @@ function drawSmoothCurve(pen, pts) {
     const p1 = pts[i];
     const p2 = pts[i + 1];
     const p3 = pts[Math.min(pts.length - 1, i + 2)];
-
     const c1 = [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6];
     const c2 = [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6];
     pen.cubicBezierCurveTo(p2, c1, c2);
   }
 }
 
-function buildBladeSolid(v, rootEmbed = 0) {
-  const stations = 12;
+function buildBladeSolid(p, rootEmbed = 0) {
+  const stations = 10;
   const sketches = [];
   const sList = [];
 
-  // Panjangkan pangkal sedikit ke dalam hab untuk cantuman Boolean yang kukuh
   if (rootEmbed > 0) {
-    sList.push({ s: 0, yPos: v.Hub - rootEmbed });
+    sList.push({ s: 0, yPos: p.hubRadius - rootEmbed });
   }
   for (let j = 0; j < stations; j++) {
     const s = j / (stations - 1);
-    sList.push({ s, yPos: v.Hub + s * v.Span });
+    sList.push({ s, yPos: p.hubRadius + s * p.span });
   }
-  // Panjangkan sedikit melepasi R_tip supaya Concentric Tip Trim memotong dengan bersih
-  if (v.TipTrim) {
-    sList.push({ s: 1.06, yPos: v.Hub + 1.06 * v.Span });
+  if (p.tipTrim) {
+    sList.push({ s: 1.05, yPos: p.hubRadius + 1.05 * p.span });
   }
 
   for (const { s, yPos } of sList) {
-    const sClamped = clamp(s, 0, 1);
-    const thick = lerp(v.RootThick, v.TipThick, sClamped);
-    const camber = lerp(v.RootCamber, v.TipCamber, sClamped);
-    const chord = getChord(sClamped, v);
+    const sc = clamp(s, 0, 1);
+    const thick = lerp(p.rootThick, p.tipThick, sc);
+    const camber = lerp(p.rootCamber, p.tipCamber, sc);
+    const chord = getChord(sc, p);
+    const { upper, lower } = c4Surfaces(camber, thick, chord, p.teMin, 16);
 
-    const { upper, lower } = c4Surfaces(camber, thick, chord, v.TEMin, 18);
-
-    // Pada Plane(origin, xDir=[1,0,0], normal=[0,1,0]), paksi Y lokal ialah -Z global
-    const upperPts = upper.map((p) => {
-      const q = transformSectionPoint(p, s, v);
+    const upperPts = upper.map((pt) => {
+      const q = transformSectionPoint(pt, s, p);
       return [q.x, -q.z];
     });
     const lowerPts = lower
       .slice()
       .reverse()
-      .map((p) => {
-        const q = transformSectionPoint(p, s, v);
+      .map((pt) => {
+        const q = transformSectionPoint(pt, s, p);
         return [q.x, -q.z];
       });
 
     const pen = draw(upperPts[0]);
     drawSmoothCurve(pen, upperPts);
-    pen.lineTo(lowerPts[0]); // Tutup hujung trailing edge (ketebalan minimum DFM)
+    pen.lineTo(lowerPts[0]);
     drawSmoothCurve(pen, lowerPts);
     const drawing = pen.close();
 
@@ -78,65 +82,129 @@ function buildBladeSolid(v, rootEmbed = 0) {
 
   let blade = sketches[0].loftWith(sketches.slice(1));
 
-  // Potongan hujung sepusat (Concentric Tip Trimming)
-  if (v.TipTrim) {
-    const rTip = v.Hub + v.Span;
-    const maxChord = Math.max(getChord(0.5, v), getChord(1, v));
-    const trimDepth = Math.max(400, (maxChord + Math.abs(v.AxialLean)) * 4);
+  if (p.tipTrim) {
+    const rTip = p.hubRadius + p.span;
+    const maxChord = Math.max(getChord(0.5, p), getChord(1, p));
+    const trimDepth = Math.max(450, (maxChord + Math.abs(p.axialLean)) * 4);
     const trimCyl = makeCylinder(rTip, trimDepth, [0, 0, -trimDepth / 2], [0, 0, 1]);
     blade = blade.intersect(trimCyl);
   }
-
   return blade;
 }
 
 function buildEllipsoidSpinner(radius, length, zBase) {
-  // Lengkung suku elips menggunakan Cubic Bezier (pemalar k = 0.55228)
   const k = 0.55228;
   const profile = draw([0, 0])
     .lineTo([radius, 0])
     .cubicBezierCurveTo([0, length], [radius, length * k], [radius * k, length])
     .close();
-
   return profile.sketchOnPlane('XZ').revolve([0, 0, 1]).translate([0, 0, zBase]);
 }
 
-function buildRotorSolid(v) {
-  const rootAero = getStationAero(0, v);
-  const axialProj = v.Root * Math.sin((rootAero.twistDeg * Math.PI) / 180);
-  const hubDepth = Math.max(16, axialProj * 1.25 + 6, v.Root * 1.05);
-  const rootEmbed = Math.min(12, v.Hub * 0.35);
+function buildRotorSolid(p) {
+  const hubDepth = getHubDepthMm(p);
+  const rootEmbed = Math.min(10, p.hubRadius * 0.25);
 
-  self.postMessage({ type: 'progress', message: 'Membina bilah (NURBS Loft & Tip Trim)...' });
-  const masterBlade = buildBladeSolid(v, rootEmbed);
+  self.postMessage({ type: 'progress', message: 'Membina bilah C4 (NURBS Loft & Tip Trim)...' });
+  const masterBlade = buildBladeSolid(p, rootEmbed);
 
-  self.postMessage({ type: 'progress', message: 'Membina hab rotor...' });
-  let rotor = makeCylinder(v.Hub, hubDepth, [0, 0, -hubDepth / 2], [0, 0, 1]);
+  self.postMessage({ type: 'progress', message: 'Membina hab rotor & spinner...' });
+  let rotor = makeCylinder(p.hubRadius, hubDepth, [0, 0, -hubDepth / 2], [0, 0, 1]);
 
-  // Bina spinner hanya jika SpinnerRatio > 0 (membenarkan hab rata untuk kipas PC)
-  if (v.SpinnerRatio > 0.05) {
-    self.postMessage({ type: 'progress', message: 'Membina spinner elipsoid...' });
-    const spinnerLen = v.Hub * v.SpinnerRatio;
-    const spinner = buildEllipsoidSpinner(v.Hub, spinnerLen, hubDepth / 2);
+  if (p.spinnerRatio > 0.05) {
+    const spinner = buildEllipsoidSpinner(p.hubRadius, p.hubRadius * p.spinnerRatio, hubDepth / 2);
     rotor = rotor.fuse(spinner);
   }
 
-  for (let i = 0; i < v.Blades; i++) {
-    self.postMessage({ type: 'progress', message: `Mencantum bilah ${i + 1} / ${v.Blades}...` });
-    const angleDeg = (360 * i) / v.Blades;
-    const rotated = masterBlade.clone().rotate(angleDeg, [0, 0, 0], [0, 0, 1]);
+  for (let i = 0; i < p.blades; i++) {
+    self.postMessage({ type: 'progress', message: `Mencantum bilah ${i + 1} / ${p.blades}...` });
+    const rotated = masterBlade.clone().rotate((360 * i) / p.blades, [0, 0, 0], [0, 0, 1]);
     rotor = rotor.fuse(rotated);
   }
 
-  // Tebuk lubang aci (Shaft Bore) dari belakang hab (blind bore)
-  if (v.ShaftBore > 0 && v.ShaftBore < v.Hub * 1.6) {
+  if (p.shaftBore > 0 && p.shaftBore < p.hubRadius * 1.5) {
     self.postMessage({ type: 'progress', message: 'Menebuk lubang aci (Shaft Bore)...' });
     const boreDepth = hubDepth * 0.85;
-    const bore = makeCylinder(v.ShaftBore / 2, boreDepth + 5, [0, 0, -hubDepth / 2 - 5], [0, 0, 1]);
+    const bore = makeCylinder(p.shaftBore / 2, boreDepth + 6, [0, 0, -hubDepth / 2 - 6], [0, 0, 1]);
     rotor = rotor.cut(bore);
   }
-
   return rotor;
+}
+
+function buildStatorVaneSolid(p, zCenter) {
+  const rInner = p.hubRadius - 4;
+  const rOuter = p.hubRadius + p.span + p.tipClearance + 4;
+  const stations = [0, 0.5, 1];
+  const sketches = [];
+
+  for (const s of stations) {
+    const yPos = lerp(rInner, rOuter, s);
+    const sec = getStatorSection3D(s, p, zCenter, 12);
+    const upperPts = sec.upper.map((q) => [q.x, -q.z]);
+    const lowerPts = sec.lower.slice().reverse().map((q) => [q.x, -q.z]);
+
+    const pen = draw(upperPts[0]);
+    drawSmoothCurve(pen, upperPts);
+    pen.lineTo(lowerPts[0]);
+    drawSmoothCurve(pen, lowerPts);
+    const drawing = pen.close();
+
+    const plane = new Plane([0, yPos, 0], [1, 0, 0], [0, 1, 0]);
+    sketches.push(drawing.sketchOnPlane(plane));
+  }
+  return sketches[0].loftWith(sketches.slice(1));
+}
+
+function buildDuctAndStatorSolid(p) {
+  const hubDepth = getHubDepthMm(p);
+  const rInner = p.hubRadius + p.span + p.tipClearance;
+  const wallThick = Math.max(5, Math.round(rInner * 0.032));
+  const rOuter = rInner + wallThick;
+  const flangeR = rOuter + Math.max(18, wallThick * 3.5);
+  const flangeT = Math.max(6, wallThick);
+
+  const zFront = hubDepth / 2 + p.hubRadius * p.spinnerRatio + 30;
+  const statorZCenter = -hubDepth / 2 - p.axialGap - p.statorChord * 0.5;
+  const zBack =
+    p.statorMode === 'none'
+      ? -hubDepth / 2 - 45
+      : statorZCenter - p.statorChord * 0.5 - 35;
+  const ductLen = zFront - zBack;
+
+  self.postMessage({ type: 'progress', message: 'Membina selongsong (duct) & bebibir...' });
+  const outerCyl = makeCylinder(rOuter, ductLen, [0, 0, zBack], [0, 0, 1]);
+  const fFront = makeCylinder(flangeR, flangeT, [0, 0, zFront - flangeT], [0, 0, 1]);
+  const fBack = makeCylinder(flangeR, flangeT, [0, 0, zBack], [0, 0, 1]);
+  const innerCut = makeCylinder(rInner, ductLen + 10, [0, 0, zBack - 5], [0, 0, 1]);
+  let casing = outerCyl.fuse(fFront).fuse(fBack).cut(innerCut);
+
+  if (p.statorMode !== 'none') {
+    self.postMessage({ type: 'progress', message: `Membina ${p.statorCount} bilah ${p.statorMode.toUpperCase()} & pod motor...` });
+    const podLen = p.statorChord + 20;
+    const podZStart = statorZCenter - podLen / 2;
+    let statorHub = makeCylinder(p.hubRadius * 0.96, podLen, [0, 0, podZStart], [0, 0, 1]);
+    const masterVane = buildStatorVaneSolid(p, statorZCenter);
+
+    const trimCyl = makeCylinder(rOuter - 0.5, ductLen, [0, 0, zBack], [0, 0, 1]);
+    const trimmedVane = masterVane.intersect(trimCyl);
+
+    for (let i = 0; i < p.statorCount; i++) {
+      const rotVane = trimmedVane.clone().rotate((360 * i) / p.statorCount, [0, 0, 0], [0, 0, 1]);
+      statorHub = statorHub.fuse(rotVane);
+    }
+    casing = casing.fuse(statorHub);
+  }
+
+  return { casing, hubDepth, statorZCenter };
+}
+
+function buildMRFZone(p, hubDepth) {
+  // Silinder Rotating Region (MRF): jejari tepat di tengah celah hujung (tip clearance),
+  // berhenti dengan selamat sebelum pinggir hadapan bilah stator/OGV
+  const rMRF = p.hubRadius + p.span + p.tipClearance * 0.5;
+  const zTop = hubDepth / 2 + p.hubRadius * p.spinnerRatio + 10;
+  const zBot = -hubDepth / 2 - Math.max(8, p.axialGap * 0.48);
+  return makeCylinder(rMRF, zTop - zBot, [0, 0, zBot], [0, 0, 1]);
 }
 
 self.onmessage = async (e) => {
@@ -147,13 +215,24 @@ self.onmessage = async (e) => {
 
     let shape;
     if (mode === 'blade') {
-      self.postMessage({ type: 'progress', message: 'Membina pepejal satu bilah...' });
+      self.postMessage({ type: 'progress', message: 'Membina pepejal satu bilah C4...' });
       shape = buildBladeSolid(params, 0);
-    } else {
+    } else if (mode === 'rotor') {
       shape = buildRotorSolid(params);
+    } else if (mode === 'stator_duct') {
+      const { casing } = buildDuctAndStatorSolid(params);
+      shape = casing;
+    } else {
+      // Mod 'cfd_assembly': Multi-Body Compound (Jasad 1: Rotor, Jasad 2: Duct+OGV, Jasad 3: Zon MRF)
+      const rotor = buildRotorSolid(params);
+      const { casing, hubDepth } = buildDuctAndStatorSolid(params);
+      self.postMessage({ type: 'progress', message: 'Membina Jasad 3: Silinder Rotating Region (MRF)...' });
+      const mrf = buildMRFZone(params, hubDepth);
+      self.postMessage({ type: 'progress', message: 'Menggabungkan 3 jasad Multi-Body (.STEP)...' });
+      shape = makeCompound([rotor, casing, mrf]);
     }
 
-    self.postMessage({ type: 'progress', message: 'Mengeksport fail .STEP...' });
+    self.postMessage({ type: 'progress', message: 'Mengeksport fail .STEP (unit mm)...' });
     const blob = shape.blobSTEP();
     const buffer = await blob.arrayBuffer();
     self.postMessage({ type: 'done', buffer }, [buffer]);

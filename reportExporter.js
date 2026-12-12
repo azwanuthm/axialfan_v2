@@ -1,0 +1,405 @@
+// Modul Eksport Laporan Perbandingan .HTML Luar Talian (Dua Zon), Nota SWFS (.TXT) & Data P-Q (.CSV)
+import { CONSTANTS } from './aeroEngine.js';
+
+function fmtSign(v, dec = 1) {
+  return `${v >= 0 ? '+' : ''}${v.toFixed(dec)}`;
+}
+
+function downloadFile(content, filename, mime) {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// Jana SVG Skematik 2D Keratan Paksi (Rotor + Tip Gap + Axial Gap + OGV + Zon MRF)
+function buildSchematicSVG(res) {
+  const p = res.params;
+  const rHub = p.hubRadius;
+  const rTip = res.rTipMm;
+  const rDuct = rTip + p.tipClearance;
+  const sc = 85 / Math.max(120, rDuct);
+  const yMid = 105;
+  const xRotor = 175;
+  const hubW = Math.max(26, res.hubDepthMm * sc * 0.85);
+  const gapW = Math.max(12, p.axialGap * sc * 0.85);
+  const stW = Math.max(20, p.statorChord * sc * 0.85);
+  const xStator = xRotor + hubW / 2 + gapW + stW / 2;
+  const hHub = rHub * sc;
+  const hTip = rTip * sc;
+  const hDuct = rDuct * sc + 5;
+
+  const statorBlock =
+    p.statorMode === 'none'
+      ? `<text x="${xRotor + hubW / 2 + 24}" y="${yMid + 4}" font-size="11" fill="#64748b">Mod Tube-Axial (Tiada Stator)</text>`
+      : `
+        <rect x="${xStator - stW / 2}" y="${yMid - hDuct + 4}" width="${stW}" height="${hDuct - hHub - 4}" fill="${p.statorMode === 'ogv' ? '#2563eb' : '#64748b'}" opacity="0.75" rx="2"/>
+        <rect x="${xStator - stW / 2}" y="${yMid + hHub}" width="${stW}" height="${hDuct - hHub - 4}" fill="${p.statorMode === 'ogv' ? '#2563eb' : '#64748b'}" opacity="0.75" rx="2"/>
+        <rect x="${xStator - stW / 2 - 4}" y="${yMid - hHub}" width="${stW + 8}" height="${hHub * 2}" fill="#334155" rx="3"/>
+        <text x="${xStator}" y="${yMid + 4}" text-anchor="middle" font-size="10" fill="#fff" font-weight="700">${p.statorMode === 'ogv' ? 'OGV' : 'Topang'}</text>
+      `;
+
+  return `<svg viewBox="0 0 520 210" style="width:100%;height:auto;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;">
+    <line x1="20" y1="${yMid}" x2="500" y2="${yMid}" stroke="#94a3b8" stroke-dasharray="5,4"/>
+    <!-- Dinding Duct -->
+    <rect x="75" y="${yMid - hDuct - 6}" width="370" height="7" fill="#475569"/>
+    <rect x="75" y="${yMid + hDuct - 1}" width="370" height="7" fill="#475569"/>
+    <!-- Zon MRF -->
+    <rect x="${xRotor - hubW / 2 - 22}" y="${yMid - hTip - 3}" width="${hubW + 22 + gapW * 0.48}" height="${(hTip + 3) * 2}" fill="#06b6d4" fill-opacity="0.14" stroke="#0891b2" stroke-dasharray="4,3"/>
+    <!-- Bilah Rotor & Hab -->
+    <rect x="${xRotor - hubW * 0.36}" y="${yMid - hTip}" width="${hubW * 0.72}" height="${hTip - hHub}" fill="#0f172a" rx="2"/>
+    <rect x="${xRotor - hubW * 0.36}" y="${yMid + hHub}" width="${hubW * 0.72}" height="${hTip - hHub}" fill="#0f172a" rx="2"/>
+    <rect x="${xRotor - hubW / 2}" y="${yMid - hHub}" width="${hubW}" height="${hHub * 2}" fill="#1e293b" rx="3"/>
+    ${p.spinnerRatio > 0.05 ? `<ellipse cx="${xRotor - hubW / 2}" cy="${yMid}" rx="${Math.min(40, hHub * p.spinnerRatio)}" ry="${hHub}" fill="#334155"/>` : ''}
+    ${statorBlock}
+    <!-- Anak panah aliran -->
+    <line x1="28" y1="${yMid - 42}" x2="66" y2="${yMid - 42}" stroke="#2563eb" stroke-width="2.5"/>
+    <polygon points="68,${yMid - 42} 59,${yMid - 47} 59,${yMid - 37}" fill="#2563eb"/>
+    <text x="26" y="${yMid - 50}" font-size="10" fill="#1d4ed8" font-weight="700">Aliran Masuk (+Z → -Z)</text>
+    <text x="${xRotor}" y="18" text-anchor="middle" font-size="10" fill="#0f172a" font-weight="700">Ø Rotor ${res.diamMm.toFixed(0)} mm | Tip Gap ${p.tipClearance.toFixed(1)} mm | Axial Gap ${p.axialGap} mm</text>
+    <text x="${xRotor - 10}" y="198" text-anchor="middle" font-size="9.5" fill="#0891b2" font-weight="700">Garis putus-putus sian = Jasad 3: Zon MRF (SWFS)</text>
+  </svg>`;
+}
+
+// Jana Graf SVG Vektor Lengkung P-Q Penuh (Lebar Penuh)
+function buildPQSvg(res, lockedA) {
+  const W = 780;
+  const H = 230;
+  const pad = { l: 55, r: 24, t: 24, b: 36 };
+  const pw = W - pad.l - pad.r;
+  const ph = H - pad.t - pad.b;
+  const maxQ = Math.max(res.qFree, lockedA ? lockedA.qFree : 0) * 1.06;
+  const maxP = Math.max(res.shutoffPa, res.op.dpTotal * 1.2, lockedA ? lockedA.shutoffPa : 0) * 1.12;
+  const toX = (q) => pad.l + (q / Math.max(1e-4, maxQ)) * pw;
+  const toY = (dp) => pad.t + ph - (Math.max(0, dp) / Math.max(1, maxP)) * ph;
+
+  const poly = (pts) => pts.map((pt) => `${toX(pt.x).toFixed(1)},${toY(pt.y).toFixed(1)}`).join(' ');
+  const ptsPs = poly(res.curvePQ.map((c) => ({ x: c.Q, y: c.dpStatic })));
+  const ptsPt = poly(res.curvePQ.map((c) => ({ x: c.Q, y: c.dpTotal })));
+  const ptsSys = poly(res.curvePQ.filter((c) => c.dpSys <= maxP).map((c) => ({ x: c.Q, y: c.dpSys })));
+  const ptsA = lockedA ? poly(lockedA.curvePQ.map((c) => ({ x: c.Q, y: c.dpStatic }))) : '';
+
+  let grid = '';
+  for (let i = 0; i <= 4; i++) {
+    const y = pad.t + (ph * i) / 4;
+    const pVal = maxP - (maxP * i) / 4;
+    grid += `<line x1="${pad.l}" y1="${y}" x2="${pad.l + pw}" y2="${y}" stroke="#e2e8f0"/>`;
+    grid += `<text x="${pad.l - 6}" y="${y + 3}" text-anchor="end" font-size="10" fill="#64748b">${pVal.toFixed(0)}</text>`;
+    const x = pad.l + (pw * i) / 4;
+    const qVal = (maxQ * i) / 4;
+    grid += `<line x1="${x}" y1="${pad.t}" x2="${x}" y2="${pad.t + ph}" stroke="#e2e8f0"/>`;
+    grid += `<text x="${x}" y="${H - 16}" text-anchor="middle" font-size="10" fill="#64748b">${qVal.toFixed(2)}</text>`;
+  }
+
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;background:#fff;border:1px solid #cbd5e1;border-radius:8px;">
+    ${grid}
+    <line x1="${pad.l}" y1="${pad.t}" x2="${pad.l}" y2="${pad.t + ph}" stroke="#64748b"/>
+    <line x1="${pad.l}" y1="${pad.t + ph}" x2="${pad.l + pw}" y2="${pad.t + ph}" stroke="#64748b"/>
+    <polyline fill="none" stroke="#f59e0b" stroke-width="2" stroke-dasharray="6,4" points="${ptsSys}"/>
+    ${lockedA ? `<polyline fill="none" stroke="#9333ea" stroke-width="2" stroke-dasharray="5,4" points="${ptsA}"/>` : ''}
+    <polyline fill="none" stroke="#38bdf8" stroke-width="1.8" stroke-dasharray="3,3" points="${ptsPt}"/>
+    <polyline fill="none" stroke="#2563eb" stroke-width="2.8" points="${ptsPs}"/>
+    <circle cx="${toX(res.op.Q)}" cy="${toY(res.op.dpStatic)}" r="5.5" fill="#0f172a" stroke="#fff" stroke-width="2"/>
+    <text x="${pad.l + pw}" y="${H - 4}" text-anchor="end" font-size="10.5" font-weight="700" fill="#334155">Kadar Aliran Q (m³/s)</text>
+    <text x="${pad.l + 6}" y="15" font-size="10.5" font-weight="700" fill="#334155">Tekanan Kipas (Pa) — Biru: ΔPs | Sian: ΔPt | Oren: K_sys·Q² ${lockedA ? '| Ungu: Kunci (A)' : ''}</text>
+  </svg>`;
+}
+
+export function buildHTMLReport(res, lockedA = null) {
+  const p = res.params;
+  const op = res.op;
+  const ac = res.acoustics;
+  const st = res.structure;
+  const ts = new Date().toLocaleString('ms-MY');
+
+  const deltaStr = (cur, ref, unit = '', invertGood = false) => {
+    if (!lockedA || ref === undefined) return '';
+    const d = cur - ref;
+    if (Math.abs(d) < 1e-4) return '<div class="delta">Δ 0</div>';
+    const good = invertGood ? d < 0 : d > 0;
+    return `<div class="delta ${good ? 'good' : 'bad'}">vs A: ${d > 0 ? '+' : ''}${d.toFixed(Math.abs(d) >= 10 ? 1 : 2)} ${unit}</div>`;
+  };
+
+  const diagRows =
+    res.diagnostics.length === 0
+      ? '<div class="box-ok">✓ Semua kriteria aerodinamik, akustik, SFP &amp; struktur berada dalam julat sihat (Seimbang).</div>'
+      : res.diagnostics
+          .map((d) => `<div class="${d.level === 'error' ? 'box-err' : 'box-warn'}">${d.level === 'error' ? '⛔' : '⚠'} ${d.text}</div>`)
+          .join('');
+
+  const stationRows = op.stations
+    .map((s, idx) => {
+      const barW = Math.min(100, Math.max(4, (Math.max(0, s.aoaDeg) / 16) * 100));
+      const barCol = s.aoaDeg > s.aoaStall ? '#ef4444' : s.aoaDeg > s.aoaStall - 2.5 ? '#f59e0b' : '#10b981';
+      return `<tr>
+        <td>${idx + 1} (${(s.s * 100).toFixed(0)}%)</td>
+        <td>${s.rMm.toFixed(1)}</td>
+        <td>${s.chordMm.toFixed(1)}</td>
+        <td>${s.twistDeg.toFixed(1)}°</td>
+        <td>${s.betaDeg.toFixed(1)}°</td>
+        <td><strong>${s.aoaDeg.toFixed(1)}°</strong> <div class="mbar"><span style="width:${barW}%;background:${barCol}"></span></div></td>
+        <td>${s.lamDeg.toFixed(1)}°</td>
+        <td>${(s.solidity * 100).toFixed(0)}%</td>
+        <td>${Math.round(s.Re).toLocaleString()}</td>
+        <td>${s.cl.toFixed(2)} / ${s.cd.toFixed(3)}</td>
+      </tr>`;
+    })
+    .join('');
+
+  const statorRows = (res.sensitivity?.statorCompare || [])
+    .map(
+      (c) => `<tr>
+      <td><strong>${c.label}</strong></td>
+      <td>${c.Q.toFixed(2)} m³/s</td>
+      <td>${c.dpStatic.toFixed(1)} Pa</td>
+      <td>+${c.dpOgvRec.toFixed(1)} Pa</td>
+      <td>${c.etaS.toFixed(1)}%</td>
+      <td>${c.splDba.toFixed(1)} dBA</td>
+    </tr>`
+    )
+    .join('');
+
+  const minCellMm = (p.tipClearance / 3).toFixed(2);
+  const statorLabel = p.statorMode === 'ogv' ? `OGV Melengkung (${p.statorCount} bilah)` : p.statorMode === 'struts' ? `Topang Lurus (${p.statorCount} batang)` : 'Tiada Stator (Tube-Axial)';
+
+  return `<!DOCTYPE html>
+<html lang="ms">
+<head>
+  <meta charset="UTF-8" />
+  <title>Laporan Studio CAD Kipas HVAC — ${res.configCode}</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: 'Segoe UI', Inter, Arial, sans-serif; color: #0f172a; max-width: 960px; margin: 20px auto; padding: 0 20px 40px; line-height: 1.5; background: #fff; font-size: 12.5px; }
+    .hdr { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 3px solid #2563eb; padding-bottom: 12px; gap: 12px; flex-wrap: wrap; }
+    .hdr h1 { margin: 0; font-size: 20px; color: #0f172a; }
+    .meta { font-size: 11.5px; color: #475569; margin-top: 4px; }
+    .code-pill { display: inline-block; background: #eff6ff; border: 1px solid #bfdbfe; color: #1d4ed8; font-family: Consolas, monospace; font-weight: 700; padding: 2px 8px; border-radius: 6px; font-size: 11px; }
+    .actions { display: flex; gap: 8px; }
+    .btn { background: #2563eb; color: #fff; border: none; padding: 8px 13px; border-radius: 7px; font-weight: 700; cursor: pointer; font-size: 11.5px; }
+    .btn-sec { background: #f1f5f9; color: #1e293b; border: 1px solid #cbd5e1; }
+    h2 { font-size: 14px; color: #1d4ed8; border-bottom: 1.5px solid #cbd5e1; padding-bottom: 4px; margin: 22px 0 10px; text-transform: uppercase; letter-spacing: 0.4px; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 14px; }
+    .kpi { background: #0f172a; color: #f8fafc; border-radius: 10px; padding: 10px 12px; }
+    .kpi .lbl { font-size: 10px; color: #94a3b8; text-transform: uppercase; font-weight: 700; }
+    .kpi .val { font-size: 17px; font-weight: 800; color: #38bdf8; margin-top: 2px; font-family: Consolas, monospace; }
+    .kpi .sub { font-size: 10.5px; color: #cbd5e1; margin-top: 2px; }
+    .delta { font-size: 10px; font-weight: 700; margin-top: 3px; }
+    .delta.good { color: #34d399; }
+    .delta.bad { color: #fb7185; }
+    .narr { background: #f0f9ff; border-left: 4px solid #0284c7; padding: 10px 14px; border-radius: 0 8px 8px 0; margin: 12px 0; font-size: 12.5px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 11.8px; }
+    th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; }
+    th { background: #f1f5f9; font-weight: 700; color: #0f172a; }
+    .box-ok { background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; padding: 8px 12px; border-radius: 7px; font-weight: 600; margin-top: 6px; }
+    .box-warn { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; padding: 8px 12px; border-radius: 7px; font-weight: 600; margin-top: 6px; }
+    .box-err { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; padding: 8px 12px; border-radius: 7px; font-weight: 600; margin-top: 6px; }
+    .mbar { height: 5px; background: #e2e8f0; border-radius: 4px; margin-top: 2px; overflow: hidden; }
+    .mbar span { display: block; height: 100%; }
+    details { border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px 12px; margin-top: 10px; background: #f8fafc; }
+    summary { cursor: pointer; font-weight: 700; color: #0f172a; font-size: 12.5px; }
+    .mono { font-family: Consolas, monospace; font-size: 11.5px; background: #f1f5f9; padding: 10px; border-radius: 6px; overflow-x: auto; }
+    @media print { .actions { display: none; } body { margin: 0; padding: 0; } details { break-inside: avoid; } }
+  </style>
+</head>
+<body>
+  <!-- ZON A: TERAS PERBANDINGAN (SENTIASA TERBUKA PADA BARIS TETAP) -->
+  <div class="hdr">
+    <div>
+      <h1>Laporan Kejuruteraan Kipas Paksi Industri HVAC (v3.0)</h1>
+      <div class="meta">
+        <span class="code-pill">${res.configCode}</span> &nbsp;|&nbsp;
+        Dijana: ${ts} &nbsp;|&nbsp; Penyelesai: BEM 3D 9-Stesen + OGV + Bisection 28-Lelaran
+      </div>
+    </div>
+    <div class="actions">
+      <button class="btn btn-sec" onclick="document.querySelectorAll('details').forEach(d=>d.open=!d.open)">Buka / Tutup Semua Rujukan</button>
+      <button class="btn" onclick="window.print()">Cetak / Simpan PDF (A4)</button>
+    </div>
+  </div>
+
+  <div class="kpi-grid">
+    <div class="kpi">
+      <div class="lbl">Aliran Titik Operasi (Q)</div>
+      <div class="val">${op.Q.toFixed(2)} m³/s</div>
+      <div class="sub">${op.Qcmh.toFixed(0)} CMH • ${op.Qcfm.toFixed(0)} CFM</div>
+      ${deltaStr(op.Q, lockedA?.op?.Q, 'm³/s')}
+    </div>
+    <div class="kpi">
+      <div class="lbl">Tekanan Statik (ΔP<sub>s</sub>)</div>
+      <div class="val">${op.dpStatic.toFixed(0)} Pa</div>
+      <div class="sub">ΔP<sub>t</sub> ${op.dpTotal.toFixed(0)} Pa • OGV +${op.dpOgvRec.toFixed(1)} Pa</div>
+      ${deltaStr(op.dpStatic, lockedA?.op?.dpStatic, 'Pa')}
+    </div>
+    <div class="kpi">
+      <div class="lbl">Kecekapan Statik / Jumlah</div>
+      <div class="val">${(op.etaS * 100).toFixed(1)}%</div>
+      <div class="sub">η<sub>t</sub> ${(op.etaT * 100).toFixed(1)}% • Motor ${(res.etaMotor * 100).toFixed(0)}%</div>
+      ${deltaStr(op.etaS * 100, lockedA ? lockedA.op.etaS * 100 : undefined, '%')}
+    </div>
+    <div class="kpi">
+      <div class="lbl">Kuasa Elektrik &amp; Aci</div>
+      <div class="val">${res.pElecKw.toFixed(2)} kW</div>
+      <div class="sub">P<sub>aci</sub> ${(op.pShaftW / 1000).toFixed(2)} kW • I ≈ ${res.current3PhA.toFixed(1)} A (415V)</div>
+      ${deltaStr(res.pElecKw, lockedA?.pElecKw, 'kW', true)}
+    </div>
+    <div class="kpi">
+      <div class="lbl">Specific Fan Power (SFP)</div>
+      <div class="val">${res.sfpW.toFixed(0)} W/(m³/s)</div>
+      <div class="sub">${res.sfpClass.label}</div>
+      ${deltaStr(res.sfpW, lockedA?.sfpW, 'W', true)}
+    </div>
+    <div class="kpi">
+      <div class="lbl">Akustik (dBA @ 1m)</div>
+      <div class="val">${ac.splDba.toFixed(1)} dBA</div>
+      <div class="sub">BPF ${ac.bpfHz.toFixed(0)} Hz • GCD(Z,S) = ${ac.gcdZS}</div>
+      ${deltaStr(ac.splDba, lockedA?.acoustics?.splDba, 'dBA', true)}
+    </div>
+    <div class="kpi">
+      <div class="lbl">Keselamatan Struktur (SF)</div>
+      <div class="val">${st.safetyFactor.toFixed(1)}×</div>
+      <div class="sub">σ<sub>tot</sub> ${st.sigmaTotMPa.toFixed(1)} MPa • ${st.material.short} (${st.rotorMassKg.toFixed(1)} kg)</div>
+      ${deltaStr(st.safetyFactor, lockedA?.structure?.safetyFactor, '×')}
+    </div>
+    <div class="kpi">
+      <div class="lbl">Status &amp; Had Lengkung</div>
+      <div class="val">${res.status.label.split('•')[0].trim()}</div>
+      <div class="sub">Shutoff ${res.shutoffPa.toFixed(0)} Pa • Hump +${res.humpPct.toFixed(1)}%</div>
+    </div>
+  </div>
+
+  <div class="narr"><strong>Naratif Sebab-Akibat:</strong> ${res.narrative}</div>
+
+  <h2>1. Lembaran Penuh Parameter Input (Baris Tetap Perbandingan)</h2>
+  <table>
+    <tr><th>Parameter Rotor &amp; Bahan</th><th>Nilai</th><th>Parameter Profil, Operasi &amp; Stator</th><th>Nilai</th></tr>
+    <tr><td>Diameter Luar Rotor (2·r<sub>tip</sub>)</td><td>${res.diamMm.toFixed(1)} mm (r<sub>hub</sub> ${p.hubRadius} / span ${p.span})</td><td>Mod Pilinan (Twist)</td><td>${p.autoTwist ? `Free Vortex (${p.designRPM} RPM, V<sub>z</sub> ${p.designVz} m/s, α ${p.designAoA}°)` : `Manual (${p.rootTwist}° → ${p.tipTwist}°)`}</td></tr>
+    <tr><td>Bilangan Bilah (Z) &amp; Solidity</td><td>${p.blades} bilah (σ<sub>mid</sub> = ${(res.midSolidity * 100).toFixed(0)}%)</td><td>Sudut Pilinan Root → Tip</td><td>${res.rootTwist.toFixed(1)}° → ${res.tipTwist.toFixed(1)}°</td></tr>
+    <tr><td>Kord Pangkal / Taper / Mid-Bulge</td><td>${p.rootChord} mm / ${p.taper.toFixed(2)}× / ${p.midBulge.toFixed(2)}×</td><td>RPM Ujian (VFD) &amp; Halaju Sudut ω</td><td>${p.testRPM} RPM (ω = ${res.omega.toFixed(2)} rad/s, U<sub>tip</sub> = ${res.uTip.toFixed(1)} m/s)</td></tr>
+    <tr><td>Sapuan (Sweep) &amp; Axial Lean</td><td>${p.sweepMode} (${p.sweep} mm) / Lean ${p.axialLean} mm</td><td>Rintangan Sistem (K<sub>sys</sub>)</td><td>${p.kSys.toFixed(1)} Pa/(m³/s)²</td></tr>
+    <tr><td>Camber &amp; Tebal C4 (Root → Tip)</td><td>f: ${p.rootCamber}% → ${p.tipCamber}% | t: ${p.rootThick}% → ${p.tipThick}%</td><td>Mod Stator / OGV</td><td>${statorLabel} (Kord ${p.statorChord} mm)</td></tr>
+    <tr><td>Tebal Min. TE / Bore / Spinner</td><td>TE ${p.teMin} mm / Bore ${p.shaftBore} mm / Spin ${p.spinnerRatio}×</td><td>Jarak Paksi &amp; Kelegaan Hujung</td><td>Axial Gap ${p.axialGap} mm / Tip Gap ${p.tipClearance} mm (${p.tipTrim ? 'Tip Trim' : 'Tiada Trim'})</td></tr>
+    <tr><td>Bahan Rotor Industri</td><td>${st.material.name} (ρ=${st.material.rho}, σ<sub>y</sub>=${st.material.yieldMPa} MPa)</td><td>Nombor Reynolds &amp; Mach Hujung</td><td>Re<sub>mid</sub> = ${Math.round(res.midRe).toLocaleString()} | M<sub>tip</sub> = ${res.machTip.toFixed(3)}</td></tr>
+  </table>
+
+  <h2>2. Skematik Keratan Paksi 2D &amp; Diagnostik Automatik</h2>
+  ${buildSchematicSVG(res)}
+  ${diagRows}
+
+  <h2>3. Lengkung Prestasi P-Q &amp; Petikan Keadaan Penyelesai</h2>
+  ${buildPQSvg(res, lockedA)}
+  <div class="mono" style="margin-top:8px;">
+    INTERNAL_SOLVER_STATE: Q_op=${op.Q.toFixed(4)} m³/s | Q_free=${res.qFree.toFixed(4)} m³/s | dPs=${op.dpStatic.toFixed(2)} Pa | dPt=${op.dpTotal.toFixed(2)} Pa | dP_ogv=+${op.dpOgvRec.toFixed(2)} Pa | dP_stator=-${op.dpStatorLoss.toFixed(2)} Pa | V_theta2=${op.vTheta2.toFixed(2)} m/s | Tork=${op.torqueNm.toFixed(3)} N·m | P_shaft=${op.pShaftW.toFixed(1)} W | AoA=[${res.aoaRange.min.toFixed(1)}°, ${res.aoaRange.max.toFixed(1)}°] | SPL=${ac.splDba.toFixed(2)} dBA (Base ${ac.lpBase.toFixed(1)}, Sweep ${fmtSign(ac.dLSweep)}, Tip ${fmtSign(ac.dLTip)}, RSI ${fmtSign(ac.dLRsi)}, Stall ${fmtSign(ac.dLStall)})
+  </div>
+
+  <!-- ZON B: TAMBAHAN & RUJUKAN PEMBELAJARAN KENDIRI (AKORDION BOLEH LIPAT) -->
+  <h2>4. Lampiran Rujukan Kendiri &amp; Panduan SWFS (Klik untuk Buka)</h2>
+
+  <details>
+    <summary>4.1 Jadual Penuh 9-Stesen BEM (Taburan Jejari α, Solidity, Re, C<sub>L</sub> &amp; C<sub>D</sub>)</summary>
+    <table>
+      <tr><th>Stesen</th><th>r (mm)</th><th>Kord (mm)</th><th>Twist</th><th>β</th><th>α Sebenar</th><th>Λ Sweep</th><th>Solidity</th><th>Re</th><th>C<sub>L</sub> / C<sub>D</sub></th></tr>
+      ${stationRows}
+    </table>
+  </details>
+
+  <details>
+    <summary>4.2 Analisis Kepekaan What-If: Perbandingan Mod Stator (OGV vs Topang vs Tiada)</summary>
+    <table>
+      <tr><th>Konfigurasi Stator</th><th>Aliran Q</th><th>ΔP<sub>s</sub></th><th>Pemulihan OGV</th><th>η<sub>s</sub></th><th>Bunyi (1m)</th></tr>
+      ${statorRows}
+    </table>
+  </details>
+
+  <details>
+    <summary>4.3 Spesifikasi Persamaan Matematik, Pemalar &amp; Kamus Istilah (Self-Study)</summary>
+    <ul>
+      <li><strong>Pemalar Udara (25–30°C):</strong> ρ = ${CONSTANTS.RHO_AIR} kg/m³, μ = 1.85×10<sup>-5</sup> Pa·s, c<sub>p</sub> = ${CONSTANTS.CP_AIR} J/(kg·K), halaju bunyi c = ${CONSTANTS.C_SOUND} m/s.</li>
+      <li><strong>Pengasingan Geometri vs RPM Ujian:</strong> Sudut bilah θ(r) dijana daripada <em>designRPM</em> &amp; <em>designVz</em>, manakala titik operasi diselesaikan pada <em>testRPM</em>—mematuhi Hukum Afiniti (Q ∝ N, ΔP ∝ N², P ∝ N³).</li>
+      <li><strong>BEM 3D + Weinig + Sweep:</strong> C<sub>L,eff</sub> = C<sub>L,raw</sub> · cos(Λ) · η<sub>cascade</sub>(σ). Apabila σ &gt; 0.85, η<sub>cascade</sub> = 1 / [1 + 0.95(σ − 0.85)<sup>1.55</sup>]. Forward sweep menunda stall sehingga +3°; seretan crossflow ditambah apabila |Λ| &gt; 28°.</li>
+      <li><strong>Pemulihan Pusaran OGV:</strong> ΔP<sub>rec,OGV</sub> = η<sub>OGV</sub> · (½ ρ V<sub>θ2</sub>²). Tanpa OGV, tenaga pusaran keluar terbuang sebagai kerugian pencampuran saluran.</li>
+      <li><strong>Piawai AMCA 210 / MS 1525:</strong> ΔP<sub>s</sub> = ΔP<sub>t</sub> − ½ ρ V<sub>out</sub>²; SFP = P<sub>elec</sub> / Q dalam W/(m³/s) (SFP 1 ≤ 500, SFP 2 ≤ 750, SFP 3 ≤ 1250).</li>
+      <li><strong>Akustik RSI &amp; Struktur:</strong> L<sub>p</sub> = L<sub>asas</sub>(U<sub>tip</sub><sup>5</sup>) + ΔL<sub>sweep</sub> + ΔL<sub>tip</sub> + ΔL<sub>RSI</sub>(GCD(Z,S), Axial Gap) + ΔL<sub>stall</sub>. Tegasan emparan pangkal σ<sub>tot</sub> = σ<sub>cf</sub> + σ<sub>bend</sub> dibandingkan dengan σ<sub>yield</sub> bahan.</li>
+    </ul>
+  </details>
+
+  <details>
+    <summary>4.4 Had Kejujuran Model &amp; Jangkaan Sisihan Berbanding Simulasi SWFS 3D (±5% hingga ±15%)</summary>
+    <table>
+      <tr><th>Aspek Fizikal</th><th>Andaian Enjin Analitikal v3.0</th><th>Fenomena Sebenar dalam SWFS 3D</th><th>Sisihan Jangkaan</th></tr>
+      <tr><td>Sifat Bendalir</td><td>Ketumpatan ρ malar (1.184 kg/m³)</td><td>Kebolehmampatan kecil apabila M<sub>tip</sub> &gt; 0.25</td><td>~1–3% pada kelajuan 2-kutub</td></tr>
+      <tr><td>Aliran 3D &amp; Bucu</td><td>BEM kuasi-3D 9-stesen + korelasi OGV</td><td>Pusaran hujung (tip vortex) &amp; interaksi olakan rotor-stator 3D penuh</td><td>±5–12% pada ΔP<sub>s</sub> &amp; Q<sub>op</sub></td></tr>
+      <tr><td>Zon Stall Mendalam</td><td>Pemulihan pam emparan Gaussian (σ<sub>G</sub>=0.25)</td><td>Aliran berputar tidak mantap (rotating stall)</td><td>±10–15% berhampiran shutoff</td></tr>
+      <tr><td>Akustik</td><td>Model semi-empirikal relatif (dBA @ 1m)</td><td>Memerlukan simulasi transient CAA / Ffowcs Williams–Hawkings</td><td>Guna untuk perbandingan trend relatif</td></tr>
+    </table>
+  </details>
+
+  <details open>
+    <summary>4.5 Panduan Langkah demi Langkah SolidWorks Flow Simulation (SWFS) &amp; Jadual Validasi</summary>
+    <ol>
+      <li><strong>Import Multi-Body .STEP:</strong> Muat turun <em>STEP: Himpunan CFD (Multi-Body)</em> dalam unit <strong>Milimeter (mm)</strong>. Ia mengandungi 3 jasad siap sedia: <em>Jasad 1 (Rotor)</em>, <em>Jasad 2 (Duct + Stator/OGV)</em>, dan <em>Jasad 3 (Silinder MRF)</em>.</li>
+      <li><strong>Tetapan Component Control:</strong> Dalam SWFS Wizard (Internal Flow, Rotation: Local Region Averaging), buka <em>Component Control</em> dan <strong>nyahaktifkan (Disable Solid)</strong> pada Jasad 3 (Silinder MRF) supaya ia menjadi zon bendalir berputar.</li>
+      <li><strong>Rotating Region (MRF):</strong> Pilih Jasad 3 sebagai Local Rotating Region dengan halaju sudut tepat <strong>ω = ${res.omega.toFixed(2)} rad/s</strong> (${p.testRPM} RPM) mengelilingi paksi-Z.</li>
+      <li><strong>Local Mesh Refinement:</strong> Kelegaan hujung ialah <strong>${p.tipClearance.toFixed(1)} mm</strong>. Letakkan <em>Local Mesh</em> dengan saiz sel ≤ <strong>${minCellMm} mm</strong> pada zon celah hujung dan permukaan bilah.</li>
+      <li><strong>Boundary Conditions &amp; Goals:</strong> Tetapkan <em>Inlet Volume Flow = ${op.Q.toFixed(3)} m³/s</em> (atau <em>Environment Pressure</em> pada kedua-dua hujung untuk ujian Free Delivery) dan <em>Outlet Environment Pressure = 101,325 Pa</em>. Cipta Surface Goals bagi Static/Total Pressure (Inlet &amp; Outlet) dan Torque (Z-axis) pada Rotor.</li>
+    </ol>
+    <table>
+      <tr><th>Parameter Validasi Silang</th><th>Ramalan Studio CAD v3.0</th><th>Keputusan SWFS 3D</th><th>Sisihan (%) &amp; Catatan</th></tr>
+      <tr><td>Tekanan Statik ΔP<sub>s</sub> (Pa) pada Q = ${op.Q.toFixed(2)} m³/s</td><td>${op.dpStatic.toFixed(1)} Pa</td><td></td><td></td></tr>
+      <tr><td>Tekanan Jumlah ΔP<sub>t</sub> (Pa)</td><td>${op.dpTotal.toFixed(1)} Pa</td><td></td><td></td></tr>
+      <tr><td>Tork Aci Rotor (N·m) / Kuasa Aci (W)</td><td>${op.torqueNm.toFixed(2)} N·m / ${op.pShaftW.toFixed(0)} W</td><td></td><td></td></tr>
+      <tr><td>Kecekapan Statik η<sub>s</sub> (%)</td><td>${(op.etaS * 100).toFixed(1)}%</td><td></td><td></td></tr>
+    </table>
+  </details>
+</body>
+</html>`;
+}
+
+export function exportHTMLReport(res, lockedA = null) {
+  const html = buildHTMLReport(res, lockedA);
+  downloadFile(html, `Laporan_${res.configCode}.html`, 'text/html;charset=utf-8');
+}
+
+export function exportSWFSText(res) {
+  const p = res.params;
+  const op = res.op;
+  const txt = `=== RINGKASAN PARAMETER & PANDUAN SWFS (STUDIO CAD KIPAS HVAC v3.0) ===
+Kod Konfigurasi : ${res.configCode}
+Tarikh          : ${new Date().toLocaleString('ms-MY')}
+
+1. GEOMETRI UTAMA (UNIT: MILIMETER)
+   - Diameter Luar Rotor : ${res.diamMm.toFixed(1)} mm (r_hub = ${p.hubRadius} mm, span = ${p.span} mm)
+   - Bilangan Bilah (Z)  : ${p.blades} | Solidity Mid = ${(res.midSolidity * 100).toFixed(0)}%
+   - Kord / Taper / Bulge: ${p.rootChord} mm / ${p.taper}x / ${p.midBulge}x
+   - Sweep / Axial Lean  : ${p.sweepMode} (${p.sweep} mm) / ${p.axialLean} mm
+   - Profil C4           : Camber ${p.rootCamber}%->${p.tipCamber}%, Tebal ${p.rootThick}%->${p.tipThick}%, TE ${p.teMin} mm
+   - Mod Stator / OGV    : ${p.statorMode.toUpperCase()} (${p.statorCount} bilah, kord ${p.statorChord} mm, Axial Gap ${p.axialGap} mm)
+   - Tip Clearance       : ${p.tipClearance} mm (Tip Trim: ${p.tipTrim ? 'Ya' : 'Tidak'})
+
+2. TETAPAN SOLIDWORKS FLOW SIMULATION (SWFS)
+   - Fail Multi-Body STEP: Jasad 1=Rotor, Jasad 2=Duct+Stator, Jasad 3=Zon MRF (Disable Solid)
+   - Rotating Region     : ω = ${res.omega.toFixed(2)} rad/s (${p.testRPM} RPM, paksi-Z)
+   - Local Mesh Tip Gap  : <= ${(p.tipClearance / 3).toFixed(2)} mm
+   - Titik Operasi Ujian : Q = ${op.Q.toFixed(3)} m³/s (${op.Qcmh.toFixed(0)} CMH) @ ΔPs = ${op.dpStatic.toFixed(1)} Pa
+
+3. RAMALAN PENANDA ARAS (BEM 3D + OGV)
+   - ΔPs / ΔPt / OGV Rec : ${op.dpStatic.toFixed(1)} Pa / ${op.dpTotal.toFixed(1)} Pa / +${op.dpOgvRec.toFixed(1)} Pa
+   - Kecekapan ηs / ηt   : ${(op.etaS * 100).toFixed(1)}% / ${(op.etaT * 100).toFixed(1)}%
+   - Kuasa Aci / Elektrik: ${(op.pShaftW / 1000).toFixed(2)} kW / ${res.pElecKw.toFixed(2)} kW | SFP = ${res.sfpW.toFixed(0)} W/(m³/s)
+   - Akustik / Struktur  : ${res.acoustics.splDba.toFixed(1)} dBA @ 1m (BPF ${res.acoustics.bpfHz.toFixed(0)} Hz) | SF = ${res.structure.safetyFactor.toFixed(1)}x`;
+  downloadFile(txt, `SWFS_${res.configCode}.txt`, 'text/plain;charset=utf-8');
+}
+
+export function exportPQCSV(res) {
+  const header = 'Q_m3s,Q_CMH,dP_Static_Pa,dP_Total_Pa,dP_System_Pa,Eta_Static_pct,Eta_Total_pct,P_Shaft_W
+';
+  const rows = res.curvePQ
+    .map((c) => `${c.Q.toFixed(4)},${c.Qcmh.toFixed(1)},${c.dpStatic.toFixed(2)},${c.dpTotal.toFixed(2)},${c.dpSys.toFixed(2)},${(c.etaS * 100).toFixed(2)},${(c.etaT * 100).toFixed(2)},${c.pShaftW.toFixed(1)}`)
+    .join('
+');
+  downloadFile(header + rows, `Lengkung_PQ_${res.configCode}.csv`, 'text/csv;charset=utf-8');
+}
