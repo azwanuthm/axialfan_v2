@@ -1,4 +1,4 @@
-// Pembina Geometri 3D Three.js: Rotor C4 (dengan Peta Stall), Duct + OGV/Topang, Zon MRF & Garis Aliran Pusaran
+// Pembina Geometri 3D Three.js (v3.1) — Pemisahan kemas kini aliran & lapisan sentiasa sah untuk eksport STL
 import * as THREE from 'three';
 import {
   c4Surfaces,
@@ -31,14 +31,13 @@ function clampToTipRadius(q, rTip, enabled) {
   return q;
 }
 
-// Warna peta haba aerodinamik: Hijau (AoA optimum) -> Kuning (beban tinggi) -> Merah (Stall / AoA negatif)
 function getAeroColor(s, stations) {
   if (!stations || stations.length === 0) return new THREE.Color(0x94a3b8);
   const idx = clamp(Math.round(s * (stations.length - 1)), 0, stations.length - 1);
   const st = stations[idx];
-  if (st.aoaDeg > st.aoaStall || st.aoaDeg < -2.0) return new THREE.Color(0xef4444); // Merah: Stall / Negatif
-  if (st.aoaDeg > st.aoaStall - 2.5 || st.aoaDeg < 0.5) return new THREE.Color(0xf59e0b); // Kuning: Margin nipis
-  return new THREE.Color(0x10b981); // Hijau: Angkatan optimum
+  if (st.aoaDeg > st.aoaStall || st.aoaDeg < -2.0) return new THREE.Color(0xef4444);
+  if (st.aoaDeg > st.aoaStall - 2.5 || st.aoaDeg < 0.5) return new THREE.Color(0xf59e0b);
+  return new THREE.Color(0x10b981);
 }
 
 function buildBladeGeometry(p, stations, useHeatmap) {
@@ -99,9 +98,7 @@ function buildBladeGeometry(p, stations, useHeatmap) {
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  if (useHeatmap) {
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  }
+  if (useHeatmap) geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
@@ -135,14 +132,14 @@ function buildStatorVaneGeometry(p, zCenter) {
   const n = count * 2;
   const positions = [];
   const indices = [];
+  const rInner = p.hubRadius * 0.90;
+  const rOuter = p.hubRadius + p.span + p.tipClearance + 2;
 
   for (let j = 0; j < nStations; j++) {
     const s = j / (nStations - 1);
-    const sec = getStatorSection3D(s, p, zCenter, count);
+    const sec = getStatorSection3D(s, p, zCenter, count, rInner, rOuter);
     const profile = [...sec.upper.slice().reverse(), ...sec.lower.slice(1)];
-    for (const q of profile) {
-      positions.push(q.x, q.y, q.z);
-    }
+    for (const q of profile) positions.push(q.x, q.y, q.z);
   }
 
   for (let j = 0; j < nStations - 1; j++) {
@@ -163,15 +160,20 @@ function buildStatorVaneGeometry(p, zCenter) {
   return geo;
 }
 
-function buildAirflowStreamlines(p, res, hubDepth, statorZCenter) {
-  const group = new THREE.Group();
+export function rebuildFlowOnly(res, viewer, showFlow) {
+  disposeGroup(viewer.flowGroup);
+  viewer.flowGroup.visible = showFlow;
+  if (!showFlow) return;
+
+  const p = res.params;
+  const hubDepth = getHubDepthMm(p);
+  const statorZCenter = -hubDepth / 2 - p.axialGap - p.statorChord * 0.5;
   const rMid = p.hubRadius + p.span * 0.58;
   const zIn = hubDepth / 2 + p.hubRadius * p.spinnerRatio + 90;
   const zRotor = 0;
   const zStator = p.statorMode === 'none' ? -hubDepth / 2 - 70 : statorZCenter;
   const zOut = zStator - (p.statorMode === 'none' ? 110 : p.statorChord + 95);
 
-  // Kadar pusaran keluar mengikut nisbah V_theta2 / Vz
   const swirlStrength = clamp(res.op.vTheta2 / Math.max(2, res.op.Vz), 0.1, 0.85);
   const nLines = 6;
 
@@ -186,7 +188,6 @@ function buildAirflowStreamlines(p, res, hubDepth, statorZCenter) {
       const z = lerp(zIn, zOut, t);
       if (z < zRotor) {
         const dz = (zIn - zOut) / segs;
-        // Jika OGV aktif, pusaran diluruskan selepas melepasi zStator!
         let localSwirl = swirlStrength;
         if (p.statorMode === 'ogv' && z < zStator + p.statorChord * 0.3) {
           const recT = clamp((zStator + p.statorChord * 0.3 - z) / Math.max(15, p.statorChord), 0, 1);
@@ -198,28 +199,22 @@ function buildAirflowStreamlines(p, res, hubDepth, statorZCenter) {
     }
 
     const curve = new THREE.CatmullRomCurve3(pts);
-    const tubeGeo = new THREE.TubeGeometry(curve, 32, Math.max(1.4, rMid * 0.009), 6, false);
-    const tubeMat = new THREE.MeshBasicMaterial({
-      color: p.statorMode === 'ogv' ? 0x0ea5e9 : 0xf59e0b,
-      transparent: true,
-      opacity: 0.72
-    });
-    group.add(new THREE.Mesh(tubeGeo, tubeMat));
+    const tubeGeo = new THREE.TubeGeometry(curve, 30, Math.max(1.4, rMid * 0.009), 6, false);
+    const lineCol = res.sef.cSef >= 1.1 ? 0xf97316 : (p.statorMode === 'ogv' ? 0x0ea5e9 : 0xf59e0b);
+    const tubeMat = new THREE.MeshBasicMaterial({ color: lineCol, transparent: true, opacity: 0.72 });
+    viewer.flowGroup.add(new THREE.Mesh(tubeGeo, tubeMat));
 
-    // Kepala anak panah di hujung aliran keluar
     const endPt = pts[pts.length - 1];
     const prevPt = pts[pts.length - 2];
     const dir = new THREE.Vector3().subVectors(endPt, prevPt).normalize();
     const cone = new THREE.Mesh(
       new THREE.ConeGeometry(Math.max(4.5, rMid * 0.03), Math.max(12, rMid * 0.08), 10),
-      new THREE.MeshBasicMaterial({ color: p.statorMode === 'ogv' ? 0x0284c7 : 0xd97706 })
+      new THREE.MeshBasicMaterial({ color: lineCol })
     );
     cone.position.copy(endPt);
     cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
-    group.add(cone);
+    viewer.flowGroup.add(cone);
   }
-
-  return group;
 }
 
 export function rebuildScene3D(res, viewer, opts) {
@@ -232,12 +227,10 @@ export function rebuildScene3D(res, viewer, opts) {
   disposeGroup(viewer.singleBladeGroup);
   disposeGroup(viewer.ductGroup);
   disposeGroup(viewer.mrfGroup);
-  disposeGroup(viewer.flowGroup);
   disposeGroup(viewer.axisGroup);
 
   viewer.updateGridY(rTip);
 
-  // Warna bahan rotor mengikut pilihan industri (atau peta warna stall)
   const matColorMap = {
     al6061: 0xcbd5e1,
     al_adc12: 0x94a3b8,
@@ -261,7 +254,7 @@ export function rebuildScene3D(res, viewer, opts) {
     clippingPlanes: clipPlanes
   });
 
-  // 1. BINA ROTOR
+  // 1. ROTOR
   const bladeGeo = buildBladeGeometry(p, res.op.stations, opts.showHeatmap);
   viewer.singleBladeGroup.add(new THREE.Mesh(bladeGeo.clone(), bladeMat.clone()));
 
@@ -271,16 +264,12 @@ export function rebuildScene3D(res, viewer, opts) {
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     wrap.add(mesh);
-    if (opts.showRibs) {
-      wrap.add(buildBladeRibs(p, clipPlanes));
-    }
+    if (opts.showRibs) wrap.add(buildBladeRibs(p, clipPlanes));
     wrap.rotation.z = (2 * Math.PI * i) / p.blades;
     viewer.rotorGroup.add(wrap);
   }
 
-  // Hab & Lubang Aci visual
-  const hubGeo = new THREE.CylinderGeometry(p.hubRadius, p.hubRadius, hubDepth, 48);
-  const hubMesh = new THREE.Mesh(hubGeo, hubMat);
+  const hubMesh = new THREE.Mesh(new THREE.CylinderGeometry(p.hubRadius, p.hubRadius, hubDepth, 48), hubMat);
   hubMesh.rotation.x = Math.PI / 2;
   hubMesh.castShadow = true;
   viewer.rotorGroup.add(hubMesh);
@@ -304,7 +293,7 @@ export function rebuildScene3D(res, viewer, opts) {
     viewer.rotorGroup.add(spinMesh);
   }
 
-  // 2. BINA SELONGSONG (DUCT) + OGV / TOPANG STATOR
+  // 2. SELONGSONG (DUCT) + OGV / TOPANG — sentiasa dibina, cuma kawal .visible supaya STL tidak pernah kosong!
   const rInner = rTip + p.tipClearance;
   const wallThick = Math.max(5, Math.round(rInner * 0.032));
   const rOuter = rInner + wallThick;
@@ -314,103 +303,90 @@ export function rebuildScene3D(res, viewer, opts) {
   const zFront = hubDepth / 2 + p.hubRadius * p.spinnerRatio + 30;
   const statorZCenter = -hubDepth / 2 - p.axialGap - p.statorChord * 0.5;
   const zBack = p.statorMode === 'none' ? -hubDepth / 2 - 45 : statorZCenter - p.statorChord * 0.5 - 35;
-  const ductLen = zFront - zBack;
-  const zMid = 0.5 * (zFront + zBack);
 
-  if (opts.showDuct) {
-    const ductMat = new THREE.MeshStandardMaterial({
-      color: 0x64748b,
-      transparent: !opts.sectionCut,
-      opacity: opts.sectionCut ? 0.92 : 0.22,
-      roughness: 0.35,
-      metalness: 0.2,
+  const ductMat = new THREE.MeshStandardMaterial({
+    color: 0x64748b,
+    transparent: !opts.sectionCut,
+    opacity: opts.sectionCut ? 0.92 : 0.22,
+    roughness: 0.35,
+    metalness: 0.2,
+    side: THREE.DoubleSide,
+    clippingPlanes: clipPlanes
+  });
+
+  const lathePts = [
+    new THREE.Vector2(rInner, zBack),
+    new THREE.Vector2(flangeR, zBack),
+    new THREE.Vector2(flangeR, zBack + flangeT),
+    new THREE.Vector2(rOuter, zBack + flangeT),
+    new THREE.Vector2(rOuter, zFront - flangeT),
+    new THREE.Vector2(flangeR, zFront - flangeT),
+    new THREE.Vector2(flangeR, zFront),
+    new THREE.Vector2(rInner, zFront),
+    new THREE.Vector2(rInner, zBack)
+  ];
+  const ductGeo = new THREE.LatheGeometry(lathePts, 64);
+  ductGeo.rotateX(Math.PI / 2);
+  viewer.ductGroup.add(new THREE.Mesh(ductGeo, ductMat));
+
+  if (p.statorMode !== 'none') {
+    const podLen = p.statorChord + 22;
+    const statorMat = new THREE.MeshStandardMaterial({
+      color: p.statorMode === 'ogv' ? 0x2563eb : 0x475569,
+      roughness: 0.42,
+      metalness: 0.22,
       side: THREE.DoubleSide,
       clippingPlanes: clipPlanes
     });
 
-    // Dinding selongsong berongga (LatheGeometry untuk keratan tepat)
-    const lathePts = [
-      new THREE.Vector2(rInner, zBack),
-      new THREE.Vector2(flangeR, zBack),
-      new THREE.Vector2(flangeR, zBack + flangeT),
-      new THREE.Vector2(rOuter, zBack + flangeT),
-      new THREE.Vector2(rOuter, zFront - flangeT),
-      new THREE.Vector2(flangeR, zFront - flangeT),
-      new THREE.Vector2(flangeR, zFront),
-      new THREE.Vector2(rInner, zFront),
-      new THREE.Vector2(rInner, zBack)
-    ];
-    const ductGeo = new THREE.LatheGeometry(lathePts, 64);
-    ductGeo.rotateX(Math.PI / 2);
-    const ductMesh = new THREE.Mesh(ductGeo, ductMat);
-    viewer.ductGroup.add(ductMesh);
+    const podMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(p.hubRadius * 0.96, p.hubRadius * 0.96, podLen, 40),
+      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5, metalness: 0.3, clippingPlanes: clipPlanes })
+    );
+    podMesh.rotation.x = Math.PI / 2;
+    podMesh.position.z = statorZCenter;
+    viewer.ductGroup.add(podMesh);
 
-    // Stator / OGV & Pod Motor
-    if (p.statorMode !== 'none') {
-      const podLen = p.statorChord + 22;
-      const statorMat = new THREE.MeshStandardMaterial({
-        color: p.statorMode === 'ogv' ? 0x2563eb : 0x475569,
-        roughness: 0.42,
-        metalness: 0.22,
-        side: THREE.DoubleSide,
-        clippingPlanes: clipPlanes
-      });
-
-      const podGeo = new THREE.CylinderGeometry(p.hubRadius * 0.96, p.hubRadius * 0.96, podLen, 40);
-      const podMesh = new THREE.Mesh(podGeo, new THREE.MeshStandardMaterial({
-        color: 0x334155,
-        roughness: 0.5,
-        metalness: 0.3,
-        clippingPlanes: clipPlanes
-      }));
-      podMesh.rotation.x = Math.PI / 2;
-      podMesh.position.z = statorZCenter;
-      viewer.ductGroup.add(podMesh);
-
-      const vaneGeo = buildStatorVaneGeometry(p, statorZCenter);
-      for (let i = 0; i < p.statorCount; i++) {
-        const vaneMesh = new THREE.Mesh(vaneGeo, statorMat);
-        vaneMesh.rotation.z = (2 * Math.PI * i) / p.statorCount;
-        viewer.ductGroup.add(vaneMesh);
-      }
+    const vaneGeo = buildStatorVaneGeometry(p, statorZCenter);
+    for (let i = 0; i < p.statorCount; i++) {
+      const vaneMesh = new THREE.Mesh(vaneGeo, statorMat);
+      vaneMesh.rotation.z = (2 * Math.PI * i) / p.statorCount;
+      viewer.ductGroup.add(vaneMesh);
     }
   }
+  viewer.ductGroup.visible = opts.showDuct;
 
-  // 3. PRATONTON SILINDER ROTATING REGION (MRF) SWFS
-  if (opts.showMRF) {
-    const rMRF = rTip + p.tipClearance * 0.5;
-    const zTop = hubDepth / 2 + p.hubRadius * p.spinnerRatio + 10;
-    const zBot = -hubDepth / 2 - Math.max(8, p.axialGap * 0.48);
-    const mrfLen = zTop - zBot;
-    const mrfMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(rMRF, rMRF, mrfLen, 48),
-      new THREE.MeshBasicMaterial({
-        color: 0x06b6d4,
-        transparent: true,
-        opacity: 0.16,
-        wireframe: false,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-        clippingPlanes: clipPlanes
-      })
-    );
-    mrfMesh.rotation.x = Math.PI / 2;
-    mrfMesh.position.z = 0.5 * (zTop + zBot);
-    viewer.mrfGroup.add(mrfMesh);
+  // 3. ZON MRF (SWFS Rotating Region)
+  const rMRF = rTip + p.tipClearance * 0.5;
+  const zTop = hubDepth / 2 + p.hubRadius * p.spinnerRatio + 10;
+  const zBot = -hubDepth / 2 - Math.max(8, p.axialGap * 0.48);
+  const mrfLen = zTop - zBot;
+  const mrfMesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(rMRF, rMRF, mrfLen, 48),
+    new THREE.MeshBasicMaterial({
+      color: 0x06b6d4,
+      transparent: true,
+      opacity: 0.16,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      clippingPlanes: clipPlanes
+    })
+  );
+  mrfMesh.rotation.x = Math.PI / 2;
+  mrfMesh.position.z = 0.5 * (zTop + zBot);
+  viewer.mrfGroup.add(mrfMesh);
 
-    const mrfWire = new THREE.LineSegments(
-      new THREE.EdgesGeometry(new THREE.CylinderGeometry(rMRF, rMRF, mrfLen, 24)),
-      new THREE.LineBasicMaterial({ color: 0x0891b2, transparent: true, opacity: 0.65 })
-    );
-    mrfWire.rotation.x = Math.PI / 2;
-    mrfWire.position.z = 0.5 * (zTop + zBot);
-    viewer.mrfGroup.add(mrfWire);
-  }
+  const mrfWire = new THREE.LineSegments(
+    new THREE.EdgesGeometry(new THREE.CylinderGeometry(rMRF, rMRF, mrfLen, 24)),
+    new THREE.LineBasicMaterial({ color: 0x0891b2, transparent: true, opacity: 0.65 })
+  );
+  mrfWire.rotation.x = Math.PI / 2;
+  mrfWire.position.z = 0.5 * (zTop + zBot);
+  viewer.mrfGroup.add(mrfWire);
+  viewer.mrfGroup.visible = opts.showMRF;
 
-  // 4. ALIRAN UDARA PUSARAN (STREAMLINES)
-  if (opts.showFlow) {
-    viewer.flowGroup.add(buildAirflowStreamlines(p, res, hubDepth, statorZCenter));
-  }
+  // 4. ALIRAN UDARA
+  rebuildFlowOnly(res, viewer, opts.showFlow);
 
   // 5. ANAK PANAH ARAH ALIRAN & PUTARAN CCW
   const arrowLen = Math.max(70, rTip * 0.45);
@@ -446,6 +422,4 @@ export function rebuildScene3D(res, viewer, opts) {
   cone.position.copy(tipPt);
   cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), tang);
   viewer.axisGroup.add(cone);
-
-  return { zMid, ductLen };
 }

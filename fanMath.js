@@ -1,4 +1,4 @@
-// Modul Geometri & Kinematik Teras (Single Source of Truth untuk Three.js, BEM & OpenCascade .STEP)
+// Modul Geometri & Kinematik Teras (Single Source of Truth untuk Three.js, BEM & OpenCascade .STEP — v3.1)
 
 export function lerp(a, b, t) {
   return a + (b - a) * t;
@@ -19,7 +19,6 @@ export function gcd(a, b) {
   return x || 1;
 }
 
-// Kuatkuasakan had geometri fizikal supaya model CAD tidak pernah rosak atau bertindih
 export function enforceConstraints(raw) {
   const p = { ...raw };
   p.hubRadius = clamp(Number(p.hubRadius) || 105, 45, 220);
@@ -53,6 +52,9 @@ export function enforceConstraints(raw) {
 
   p.testRPM = clamp(Number(p.testRPM) || 1450, 300, 3600);
   p.kSys = clamp(Number(p.kSys) || 80, 2.0, 600.0);
+  p.sefPreset = ['ideal', 'elbow_50', 'elbow_25', 'elbow_0', 'inlet_plenum', 'inlet_elbow'].includes(p.sefPreset)
+    ? p.sefPreset
+    : 'ideal';
 
   p.statorMode = ['none', 'struts', 'ogv'].includes(p.statorMode) ? p.statorMode : 'ogv';
   p.statorCount = Math.round(clamp(Number(p.statorCount) || 9, 3, 15));
@@ -70,8 +72,6 @@ export function getChord(s, p) {
   return Math.max(12, p.rootChord * (taperFactor + bulgeFactor));
 }
 
-// Offset sapuan (mm) & sudut sapuan 3D tempatan Lambda (rad)
-// Tanda negatif pada offset X bermakna Forward Sweep (mengikut arah putaran CCW dari hadapan +Z)
 export function getSweepData(s, p) {
   const sc = clamp(s, 0, 1);
   const span = Math.max(10, p.span);
@@ -92,7 +92,6 @@ export function getSweepData(s, p) {
   return { offset, lambdaRad, lambdaDeg: (lambdaRad * 180) / Math.PI };
 }
 
-// Geometri sudut bilah (Twist) — DIASINGKAN daripada testRPM supaya Hukum Afiniti sah!
 export function getBladeTwistDeg(s, p) {
   const sc = clamp(s, 0, 1);
   if (!p.autoTwist) {
@@ -105,14 +104,12 @@ export function getBladeTwistDeg(s, p) {
   return clamp(betaDes + p.designAoA, 8, 72);
 }
 
-// Kedalaman hab rotor (mm) mengikut unjuran paksi bilah pangkal
 export function getHubDepthMm(p) {
   const rootTwist = getBladeTwistDeg(0, p);
   const axialProj = p.rootChord * Math.sin((rootTwist * Math.PI) / 180);
   return Math.max(36, axialProj * 1.28 + 10, p.rootChord * 0.95);
 }
 
-// Koordinat 2D profil aerofoil C4 (Circular-Arc Camber + NACA Thickness + DFM TE Min)
 export function c4Surfaces(camberPct, thicknessPct, chordMm, teMinMm, count = 24) {
   const h = camberPct / 100;
   const t = thicknessPct / 100;
@@ -152,7 +149,6 @@ export function c4Surfaces(camberPct, thicknessPct, chordMm, teMinMm, count = 24
   return { upper, lower };
 }
 
-// Transformasi titik profil 2D -> 3D (xr, yPos, zr)
 export function transformSectionPoint(pt, s, p) {
   const sc = clamp(s, 0, 1);
   const chord = getChord(sc, p);
@@ -172,13 +168,10 @@ export function transformSectionPoint(pt, s, p) {
   return { x: xr, y, z: zr, chord };
 }
 
-// Transformasi profil OGV / Topang Stator (di belakang rotor pada paksi -Z)
-// Aliran masuk dari +Z -> -Z. Rotor berputar CCW (+Z memandang ke -Z), menghasilkan pusaran ke arah tangen +CCW.
-// Bilah OGV menerima sudut masuk pusaran di pinggir hadapan (+z) dan meluruskan aliran keluar sejajar -Z.
-export function getStatorSection3D(s, p, zCenter, nPts = 16) {
+export function getStatorSection3D(s, p, zCenter, nPts = 16, rStartOverride = null, rEndOverride = null) {
   const sc = clamp(s, 0, 1);
-  const rInner = p.hubRadius;
-  const rOuter = p.hubRadius + p.span + p.tipClearance;
+  const rInner = rStartOverride !== null ? rStartOverride : p.hubRadius;
+  const rOuter = rEndOverride !== null ? rEndOverride : p.hubRadius + p.span + p.tipClearance;
   const y = lerp(rInner, rOuter, sc);
   const chord = p.statorChord;
   const isOGV = p.statorMode === 'ogv';
@@ -187,13 +180,11 @@ export function getStatorSection3D(s, p, zCenter, nPts = 16) {
   const teMin = Math.max(1.5, p.teMin);
   const { upper, lower } = c4Surfaces(camberPct, thickPct, chord, teMin, nPts);
 
-  // OGV diletakkan pada paksi aliran (-Z): leading edge di +z, trailing edge di -z.
-  // Camber melengkung menentang pusaran rotor untuk meluruskan aliran.
   const staggerDeg = isOGV ? lerp(18, 9, sc) : 0;
   const ang = (staggerDeg * Math.PI) / 180;
 
   const mapPt = (pt) => {
-    const axial = (0.5 - pt.x) * chord; // +chord/2 di depan (LE), -chord/2 di belakang (TE)
+    const axial = (0.5 - pt.x) * chord;
     const tang = pt.y * chord;
     const x = tang * Math.cos(ang) - axial * Math.sin(ang);
     const z = axial * Math.cos(ang) + tang * Math.sin(ang) + zCenter;

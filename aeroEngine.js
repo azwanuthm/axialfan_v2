@@ -1,5 +1,5 @@
-// Enjin Fizik Aero-Mekanikal Kipas Paksi Industri HVAC (v3.0)
-// Penyelesai BEM 3D 9-Stesen + Induksi Pusaran + Pemulihan OGV + Lengkung P-Q Bisection + SFP + Akustik RSI + Tegasan Emparan
+// Enjin Fizik Aero-Mekanikal Kipas Paksi Industri HVAC (v3.1)
+// BEM 3D 9-Stesen + OGV + AMCA 201 System Effect Factor (SEF) + Hukum Afiniti + SFP + Akustik RSI + Struktur Emparan
 
 import {
   clamp,
@@ -11,7 +11,7 @@ import {
   getBladeTwistDeg,
   getHubDepthMm
 } from './fanMath.js';
-import { MATERIALS } from './presets.js';
+import { MATERIALS, SEF_PRESETS } from './presets.js';
 
 export const CONSTANTS = {
   RHO_AIR: 1.184,   // kg/m^3 pada 25-30°C
@@ -22,6 +22,7 @@ export const CONSTANTS = {
 
 export function evaluateFanAtQ(Q, p, rpm) {
   const { RHO_AIR, MU_AIR } = CONSTANTS;
+  const sef = SEF_PRESETS[p.sefPreset] || SEF_PRESETS.ideal;
   const rHub = p.hubRadius / 1000;
   const rTip = (p.hubRadius + p.span) / 1000;
   const spanM = rTip - rHub;
@@ -55,17 +56,18 @@ export function evaluateFanAtQ(Q, p, rpm) {
     const twistDeg = getBladeTwistDeg(s, p);
 
     const solidity = (p.blades * chordM) / (2 * Math.PI * rM);
-    // 3D Sweep: Forward sweep (+lambda) menunda stall (+3°), Backward (-lambda) mempercepat (-2.5°)
-    const stallShift = clamp(lambdaDeg / 10.0, -2.5, 3.0);
-    const aoaStall = 11.5 + 0.22 * Math.min(10, camberPct) + stallShift;
+    // 3D Sweep stall shift (diredam sedikit di pangkal s < 0.2 yang berhalaju rendah bagi s-curve)
+    const rootSoft = s < 0.2 ? 0.45 : 1.0;
+    const rawShift = lambdaDeg < 0 ? (lambdaDeg / 10.0) * rootSoft : lambdaDeg / 10.0;
+    const stallShift = clamp(rawShift, -2.5, 3.0);
+    // Gangguan herotan masuk AMCA 201 SEF boleh menurunkan margin stall
+    const aoaStall = 11.5 + 0.22 * Math.min(10, camberPct) + stallShift - sef.stallPen;
 
-    // Gangguan kekisi bilah (Weinig Blockage apabila solidity > 0.85)
     const etaCasc =
       solidity > 0.85
         ? 1 / (1 + 0.95 * Math.pow(solidity - 0.85, 1.55))
         : 1 / (1 + 0.16 * solidity);
 
-    // 3 lelaran induksi pusaran tangen tempatan (a')
     let aPrime = 0;
     let Um = U;
     let W = Math.hypot(Math.max(0.05, U), Math.max(0.05, Vz));
@@ -172,11 +174,9 @@ export function evaluateFanAtQ(Q, p, rpm) {
     });
   }
 
-  // Kecekapan hujung (Tip Clearance + TipTrim)
   const relGap = p.tipClearance / Math.max(50, 2 * rTip * 1000);
   const tipEff = clamp(1 - 14.0 * relGap - (p.tipTrim ? 0 : 0.05), 0.70, 0.975);
 
-  // Kerugian kemasukan hab (Spinner) & geseran dinding anulus
   const spinnerLossCoeff = 0.09 * Math.exp(-2.0 * p.spinnerRatio);
   const dpInletLoss = spinnerLossCoeff * 0.5 * RHO_AIR * Vz * Vz;
   const dpAnnulusLoss = 0.05 * 0.5 * RHO_AIR * Vz * Vz;
@@ -185,7 +185,7 @@ export function evaluateFanAtQ(Q, p, rpm) {
   const tBem = tBlade * p.blades * tipEff;
   const dpRotorS = (areaAnn > 0 ? tBem / areaAnn : 0) * 0.94 - dpAnnulusLoss;
 
-  // Pemulihan pam emparan pada zon stall/shutoff (Gaussian sigma_G = 0.25 -> sifar double-hump!)
+  // Pemulihan pam emparan pada zon stall/shutoff (Gaussian sigma_G = 0.25 -> sifar double-hump)
   const phi = Vz / Math.max(0.5, uTip);
   const avgStall = stallWeightSum / nSt;
   const gaussLow = Math.exp(-Math.pow(phi / 0.25, 2));
@@ -198,16 +198,16 @@ export function evaluateFanAtQ(Q, p, rpm) {
 
   const torqueRotor = Math.max(0, torqueBlade * p.blades);
   const torqueSecondary = torqueRotor * (0.04 + 0.45 * (1 - tipEff));
+  const etaCfDynamic = clamp(0.42 + 0.12 * Math.min(1.1, midSol), 0.42, 0.56);
   const pCfShaft =
     dpCentrifugal > 0.5
-      ? (dpCentrifugal * Math.max(Q, 0.04 * areaAnn * Math.max(1, uTip * 0.12))) / 0.5
+      ? (dpCentrifugal * Math.max(Q, 0.04 * areaAnn * Math.max(1, uTip * 0.12))) / etaCfDynamic
       : 0;
   const torqueCf = pCfShaft / Math.max(1, omega);
   const torqueWindage = 0.012 * RHO_AIR * omega * omega * Math.pow(rTip, 5) * 0.05;
   const torqueTotal = torqueRotor + torqueSecondary + torqueCf + torqueWindage;
   const pShaftW = torqueTotal * omega;
 
-  // Interaksi Stator / OGV
   const rMid = 0.5 * (rHub + rTip);
   const vTheta2Avg = Math.sqrt(Math.max(0, (2 * qSwirl) / RHO_AIR));
   let dpOgvRec = 0;
@@ -229,7 +229,6 @@ export function evaluateFanAtQ(Q, p, rpm) {
   const leanRatio = Math.abs(p.axialLean) / Math.max(20, p.span);
   const dpLeanPen = 0.05 * Math.max(0, leanRatio - 0.15) * 0.5 * RHO_AIR * uTip * uTip;
 
-  // Definisi Piawai AMCA 210 / ISO 5801
   const dpDynamic = 0.5 * RHO_AIR * Vout * Vout;
   const dpTotal = dpRotorS + dpCentrifugal + dpOgvRec - dpInletLoss - dpStatorLoss - dpLeanPen;
   const dpStatic = dpTotal - dpDynamic;
@@ -277,15 +276,24 @@ export function getSfpClass(sfpW) {
   return { label: 'SFP 4+ (Boros Tenaga)', level: 'error' };
 }
 
-export function solveFanSystem(rawParams, includeSensitivity = true) {
+export function solveFanSystem(rawParams, includeSensitivity = false) {
   const p = enforceConstraints(rawParams);
-  const { C_SOUND } = CONSTANTS;
+  const { RHO_AIR, C_SOUND } = CONSTANTS;
+  const sef = SEF_PRESETS[p.sefPreset] || SEF_PRESETS.ideal;
+
   const rHub = p.hubRadius / 1000;
   const rTip = (p.hubRadius + p.span) / 1000;
   const diamMm = (p.hubRadius + p.span) * 2;
+  const diamM = diamMm / 1000;
   const areaAnn = Math.PI * (rTip * rTip - rHub * rHub);
+  const areaDuct = Math.PI * rTip * rTip;
   const omega = (2 * Math.PI * p.testRPM) / 60;
   const uTip = omega * rTip;
+
+  // AMCA 201 System Effect Factor (SEF):
+  // dP_SEF = C_SEF * (0.5 * rho * (Q / A_duct)^2) = dK_SEF * Q^2
+  const dKSef = (sef.cSef * RHO_AIR) / (2 * areaDuct * areaDuct);
+  const kSysEff = p.kSys + dKSef;
 
   // 1. Cari aliran bebas Q_free (dpStatic = 0) melalui bisection 28 lelaran
   let qHi = areaAnn * Math.max(1.5, uTip * 0.95);
@@ -302,7 +310,7 @@ export function solveFanSystem(rawParams, includeSensitivity = true) {
   }
   const qFree = lo;
 
-  // 2. Jana lengkung P-Q (33 titik) & semak double-hump
+  // 2. Jana lengkung P-Q (33 titik)
   const curvePQ = [];
   const nPts = 32;
   for (let i = 0; i <= nPts; i++) {
@@ -313,7 +321,8 @@ export function solveFanSystem(rawParams, includeSensitivity = true) {
       Qcmh: ev.Qcmh,
       dpStatic: ev.dpStatic,
       dpTotal: ev.dpTotal,
-      dpSys: p.kSys * ev.Q * ev.Q,
+      dpSysIdeal: p.kSys * ev.Q * ev.Q,
+      dpSysEff: kSysEff * ev.Q * ev.Q,
       etaS: ev.etaS,
       etaT: ev.etaT,
       pShaftW: ev.pShaftW,
@@ -325,16 +334,21 @@ export function solveFanSystem(rawParams, includeSensitivity = true) {
   const maxCurvePa = Math.max(...curvePQ.map((c) => c.dpStatic));
   const humpPct = Math.max(0, ((maxCurvePa - shutoffPa) / Math.max(1, shutoffPa)) * 100);
 
-  // 3. Cari Titik Operasi Sebenar: dpStatic(Q) = kSys * Q^2 (bisection 28 lelaran)
+  // 3. Cari Titik Operasi Sebenar: dpStatic(Q) = kSysEff * Q^2 (bisection 28 lelaran)
   lo = 0;
   hi = qFree;
   for (let i = 0; i < 28; i++) {
     const mid = 0.5 * (lo + hi);
     const ev = evaluateFanAtQ(mid, p, p.testRPM);
-    if (ev.dpStatic > p.kSys * mid * mid) lo = mid;
+    if (ev.dpStatic > kSysEff * mid * mid) lo = mid;
     else hi = mid;
   }
   const op = evaluateFanAtQ(0.5 * (lo + hi), p, p.testRPM);
+
+  // Pengiraan terperinci AMCA 201 SEF pada titik operasi
+  const dpSefPa = dKSef * op.Q * op.Q;
+  const dpSysDuctPa = p.kSys * op.Q * op.Q;
+  const l100M = op.Vout <= 12.5 ? 2.5 * diamM : (2.5 + (op.Vout - 12.5) / 5.0) * diamM;
 
   // 4. Motor 3-Fasa IE3 + VFD & Specific Fan Power (SFP)
   const pKwShaft = op.pShaftW / 1000;
@@ -343,10 +357,9 @@ export function solveFanSystem(rawParams, includeSensitivity = true) {
   const pElecKw = pElecW / 1000;
   const sfpW = pElecW / Math.max(1e-4, op.Q);
   const sfpClass = getSfpClass(sfpW);
-  // Anggaran arus 3-fasa 415V (Malaysia, PF = 0.85)
   const current3PhA = pElecW / (Math.sqrt(3) * 415 * 0.85);
 
-  // 5. Model Aeroakustik HVAC Industri (dBA @ 1m, BPF & Interaksi Rotor-Stator RSI)
+  // 5. Model Aeroakustik HVAC Industri (dBA @ 1m, BPF, RSI & SEF)
   const lpBase =
     67.5 +
     50 * Math.log10(Math.max(2.0, uTip) / 38.0) +
@@ -377,12 +390,13 @@ export function solveFanSystem(rawParams, includeSensitivity = true) {
     }
   }
 
+  const dLSefNoise = sef.noisePen;
   const dLStall = 5.5 * Math.pow(op.avgStall, 1.1);
   const dLSol = 1.8 * Math.max(0, midSt.solidity - 1.1);
-  const splDba = clamp(lpBase + dLSweep + dLTip + dLRsi + dLStall + dLSol, 35, 115);
+  const splDba = clamp(lpBase + dLSweep + dLTip + dLRsi + dLSefNoise + dLStall + dLSol, 35, 115);
   const bpfHz = (p.blades * p.testRPM) / 60;
 
-  // 6. Semakan Struktur Emparan, Lenturan & Mach Hujung
+  // 6. Semakan Struktur Emparan, Lenturan & Jisim Padu (Selaras 100% dengan .STEP OpenCascade!)
   const mat = MATERIALS[p.material] || MATERIALS.al6061;
   const bladeAreaM2 = (s) => {
     const c = getChord(s, p) / 1000;
@@ -411,12 +425,15 @@ export function solveFanSystem(rawParams, includeSensitivity = true) {
   const safetyFactor = mat.yieldMPa / Math.max(0.05, sigmaTotMPa);
   const machTip = uTip / C_SOUND;
 
-  // Anggaran jisim rotor (hab + bilah)
+  // Jisim hab padu penuh (faktor 1.0 - bore 85% + spinner separuh elipsoid) sepadan pepejal .STEP
   const hubDepthMm = getHubDepthMm(p);
-  const hubVolM3 = Math.PI * (rHub * rHub - Math.pow(p.shaftBore / 2000, 2)) * (hubDepthMm / 1000) * 0.65;
+  const hubDepthM = hubDepthMm / 1000;
+  const boreR = p.shaftBore / 2000;
+  const hubSolidVol = Math.PI * rHub * rHub * hubDepthM - Math.PI * boreR * boreR * (hubDepthM * 0.85);
+  const spinnerVol = p.spinnerRatio > 0.05 ? (2 / 3) * Math.PI * rHub * rHub * (rHub * p.spinnerRatio) : 0;
   let bladesVolM3 = 0;
   for (let i = 0; i < nS; i++) bladesVolM3 += bladeAreaM2((i + 0.5) / nS) * drS;
-  const rotorMassKg = mat.rho * (hubVolM3 + bladesVolM3 * p.blades);
+  const rotorMassKg = mat.rho * (Math.max(0, hubSolidVol) + spinnerVol + bladesVolM3 * p.blades);
 
   // 7. Enjin Diagnostik & Status Global Tunggal
   const diagnostics = [];
@@ -439,7 +456,7 @@ export function solveFanSystem(rawParams, includeSensitivity = true) {
   if (op.avgStall > 0.22) {
     diagnostics.push({
       level: 'error',
-      text: `Operasi dalam zon STALL (α maks ${maxAoA.toFixed(1)}°): Rintangan sistem K_sys terlalu berat bagi rotor ini; tingkatkan solidity, aktifkan OGV atau kurangkan K_sys.`
+      text: `Operasi dalam zon STALL (α maks ${maxAoA.toFixed(1)}°): Rintangan efektif K_eff (${kSysEff.toFixed(0)}) terlalu berat; tingkatkan solidity, aktifkan OGV atau baiki pemasangan saluran.`
     });
   } else if (maxAoA > 10.5) {
     diagnostics.push({
@@ -463,14 +480,22 @@ export function solveFanSystem(rawParams, includeSensitivity = true) {
   if (p.statorMode !== 'none' && axialGapRatio < 0.35) {
     diagnostics.push({
       level: 'warn',
-      text: `Jarak paksi rotor-stator terlalu rapat (${p.axialGap} mm = ${(axialGapRatio * 100).toFixed(0)}% kord): Meningkatkan hentaman olakan (wake impingement) & bunyi tonal.`
+      text: `Jarak paksi rotor-stator terlalu rapat (${p.axialGap} mm = ${(axialGapRatio * 100).toFixed(0)}% kord): Meningkatkan hentaman olakan & bunyi tonal.`
     });
   }
 
-  if (maxLam > 30) {
+  // Ambang diselaraskan tepat pada > 28° (sepadan formula crossflow drag)
+  if (maxLam > 28.0) {
     diagnostics.push({
       level: 'warn',
-      text: `Sudut sapuan 3D melampau (|Λ| = ${maxLam.toFixed(0)}° > 28°): Mencetuskan seretan crossflow dan mengurangkan faedah akustik.`
+      text: `Sudut sapuan 3D melampau (|Λ| maks = ${maxLam.toFixed(1)}° > 28°): Mencetuskan seretan crossflow dan mengurangkan faedah akustik.`
+    });
+  }
+
+  if (sef.cSef >= 1.1) {
+    diagnostics.push({
+      level: 'warn',
+      text: `Penalti AMCA 201 SEF tinggi (${sef.short}, ΔP_SEF = +${dpSefPa.toFixed(0)} Pa, +${sef.noisePen.toFixed(1)} dBA): Sediakan jarak lurus L100% ≥ ${l100M.toFixed(2)} m atau turning vanes.`
     });
   }
 
@@ -491,7 +516,7 @@ export function solveFanSystem(rawParams, includeSensitivity = true) {
   if (machTip > 0.25) {
     diagnostics.push({
       level: 'warn',
-      text: `Nombor Mach hujung tinggi (M_tip = ${machTip.toFixed(2)}): Laju hujung ${uTip.toFixed(0)} m/s menghampiri had kebolehmampatan & hingar melampau.`
+      text: `Nombor Mach hujung tinggi (M_tip = ${machTip.toFixed(2)}): Laju hujung ${uTip.toFixed(0)} m/s menghampiri had kebolehmampatan.`
     });
   }
 
@@ -510,27 +535,30 @@ export function solveFanSystem(rawParams, includeSensitivity = true) {
     ? { level: 'warn', label: `Amaran • ηs ${(op.etaS * 100).toFixed(0)}%` }
     : { level: 'ok', label: `Seimbang • ηs ${(op.etaS * 100).toFixed(0)}%` };
 
-  // 8. Naratif Sebab-Akibat Dinamik (2-3 ayat bahasa hidup untuk pelajar)
   const ogvNote =
     p.statorMode === 'ogv'
       ? `${p.statorCount} bilah OGV memulihkan +${op.dpOgvRec.toFixed(1)} Pa daripada pusaran keluar (Vθ₂=${op.vTheta2.toFixed(1)} m/s)`
       : p.statorMode === 'struts'
       ? `${p.statorCount} topang lurus menyokong motor tanpa memulihkan pusaran keluar (rugi ${op.dpStatorLoss.toFixed(1)} Pa)`
-      : `mod Tube-Axial tanpa stator membiarkan tenaga pusaran keluar (q_swirl=${op.qSwirl.toFixed(1)} Pa) terbuang`;
+      : `mod Tube-Axial tanpa stator membiarkan tenaga pusaran keluar (${op.qSwirl.toFixed(1)} Pa) terbuang`;
+
+  const sefNote =
+    sef.cSef > 0
+      ? ` Kesan pemasangan AMCA 201 (${sef.short}) menambah rintangan ΔP_SEF = ${dpSefPa.toFixed(0)} Pa (ΔK = +${dKSef.toFixed(1)}).`
+      : '';
 
   const offDesignRatio = p.testRPM / p.designRPM;
   const affinityNote =
     Math.abs(offDesignRatio - 1) > 0.04
-      ? ` Rotor sedang diuji di luar kelajuan reka bentuk (${(offDesignRatio * 100).toFixed(0)}% N_des), mengikut Hukum Afiniti.`
+      ? ` Rotor sedang diuji pada ${(offDesignRatio * 100).toFixed(0)}% RPM reka bentuk (Hukum Afiniti).`
       : '';
 
-  const narrative = `Pada titik operasi ${op.Q.toFixed(2)} m³/s (${op.Qcmh.toFixed(0)} CMH) @ ${op.dpStatic.toFixed(0)} Pa, ${ogvNote}—menghasilkan kecekapan statik ${(op.etaS * 100).toFixed(1)}% (ηt ${(op.etaT * 100).toFixed(1)}%) dengan SFP ${sfpW.toFixed(0)} W/(m³/s) dan bunyi ~${splDba.toFixed(1)} dBA.${affinityNote}`;
+  const narrative = `Pada titik operasi ${op.Q.toFixed(2)} m³/s (${op.Qcmh.toFixed(0)} CMH) @ ${op.dpStatic.toFixed(0)} Pa, ${ogvNote}—menghasilkan ηs ${(op.etaS * 100).toFixed(1)}% (ηt ${(op.etaT * 100).toFixed(1)}%), SFP ${sfpW.toFixed(0)} W/(m³/s), dan bunyi ~${splDba.toFixed(1)} dBA.${sefNote}${affinityNote}`;
 
-  // Kod Konfigurasi Unik
   const stTag = p.statorMode === 'ogv' ? `OGV${p.statorCount}` : p.statorMode === 'struts' ? `ST${p.statorCount}` : 'NOSTAT';
-  const configCode = `HVAC-D${Math.round(diamMm)}-Z${p.blades}-${stTag}-${p.testRPM}RPM-${mat.short.replace(/\s+/g, '')}`;
+  const sefTag = sef.cSef > 0 ? `-SEF` : '';
+  const configCode = `HVAC-D${Math.round(diamMm)}-Z${p.blades}-${stTag}-${p.testRPM}RPM${sefTag}-${mat.short.replace(/\s+/g, '')}`;
 
-  // 9. Analisis Kepekaan (opsyenal, dielak semasa lelaran dalaman)
   const sensitivity = includeSensitivity ? computeSensitivity(p) : null;
 
   return {
@@ -541,6 +569,7 @@ export function solveFanSystem(rawParams, includeSensitivity = true) {
     rTipMm: p.hubRadius + p.span,
     hubDepthMm,
     areaAnn,
+    areaDuct,
     omega,
     uTip,
     machTip,
@@ -549,6 +578,14 @@ export function solveFanSystem(rawParams, includeSensitivity = true) {
     humpPct,
     curvePQ,
     op,
+    sef: {
+      ...sef,
+      dKSef,
+      kSysEff,
+      dpSefPa,
+      dpSysDuctPa,
+      l100M
+    },
     etaMotor,
     pElecW,
     pElecKw,
@@ -564,6 +601,7 @@ export function solveFanSystem(rawParams, includeSensitivity = true) {
       dLSweep,
       dLTip,
       dLRsi,
+      dLSefNoise,
       dLStall,
       dLSol
     },
@@ -576,6 +614,7 @@ export function solveFanSystem(rawParams, includeSensitivity = true) {
       rotorMassKg
     },
     aoaRange: { min: minAoA, max: maxAoA },
+    maxLam,
     midSolidity: midSt.solidity,
     midRe: midSt.Re,
     rootTwist: getBladeTwistDeg(0, p),
@@ -587,33 +626,41 @@ export function solveFanSystem(rawParams, includeSensitivity = true) {
   };
 }
 
-function computeSensitivity(p) {
+export function computeSensitivity(p) {
   const sweepCurve = [];
-  for (let sw = -30; sw <= 70; sw += 10) {
+  const swMin = Math.min(-30, Math.floor(p.sweep / 10) * 10);
+  const swMax = Math.max(70, Math.ceil(p.sweep / 10) * 10);
+  for (let sw = swMin; sw <= swMax; sw += 10) {
     const mod = { ...p, sweep: sw, sweepMode: sw === 0 ? 'straight' : (p.sweepMode === 'straight' ? 'c-curve' : p.sweepMode) };
     const r = solveFanSystem(mod, false);
     sweepCurve.push({ x: sw, Q: r.op.Q, dpStatic: r.op.dpStatic, splDba: r.acoustics.splDba, etaS: r.op.etaS * 100, sf: r.structure.safetyFactor });
   }
 
   const rpmCurve = [];
-  for (let mult = 0.6; mult <= 1.35; mult += 0.125) {
-    const testRPM = Math.round(clamp(p.designRPM * mult, 400, 3500));
+  const rpmLo = Math.max(400, Math.min(Math.round(p.designRPM * 0.6), p.testRPM - 100));
+  const rpmHi = Math.min(3500, Math.max(Math.round(p.designRPM * 1.35), p.testRPM + 100));
+  const rpmSteps = 7;
+  for (let i = 0; i <= rpmSteps; i++) {
+    const testRPM = Math.round(lerp(rpmLo, rpmHi, i / rpmSteps));
     const r = solveFanSystem({ ...p, testRPM }, false);
     rpmCurve.push({ x: testRPM, Q: r.op.Q, dpStatic: r.op.dpStatic, pShaftKw: r.op.pShaftW / 1000, splDba: r.acoustics.splDba, etaS: r.op.etaS * 100 });
   }
 
+  // Untuk gapCurve, kekalkan statorMode jika bukan 'none', atau simulasikan OGV
+  const gapSimMode = p.statorMode === 'none' ? 'ogv' : p.statorMode;
   const gapCurve = [];
-  for (let g = 15; g <= 105; g += 15) {
-    const mod = { ...p, statorMode: p.statorMode === 'none' ? 'ogv' : p.statorMode, axialGap: g };
-    const r = solveFanSystem(mod, false);
+  for (let g = 15; g <= 120; g += 15) {
+    const r = solveFanSystem({ ...p, statorMode: gapSimMode, axialGap: g }, false);
     gapCurve.push({ x: g, splDba: r.acoustics.splDba, dpOgvRec: r.op.dpOgvRec, etaS: r.op.etaS * 100 });
   }
+  const gapCurRef = solveFanSystem({ ...p, statorMode: gapSimMode }, false).acoustics.splDba;
 
   const statorCompare = ['none', 'struts', 'ogv'].map((mode) => {
     const r = solveFanSystem({ ...p, statorMode: mode }, false);
     return {
       mode,
-      label: mode === 'ogv' ? 'OGV Melengkung' : mode === 'struts' ? 'Topang Lurus' : 'Tiada Stator',
+      label: mode === 'ogv' ? 'OGV' : mode === 'struts' ? 'Topang' : 'Tiada',
+      fullLabel: mode === 'ogv' ? 'OGV Melengkung' : mode === 'struts' ? 'Topang Lurus' : 'Tiada Stator',
       Q: r.op.Q,
       dpStatic: r.op.dpStatic,
       dpOgvRec: r.op.dpOgvRec,
@@ -622,11 +669,24 @@ function computeSensitivity(p) {
     };
   });
 
+  const sefCompare = ['ideal', 'elbow_50', 'elbow_25', 'elbow_0', 'inlet_plenum', 'inlet_elbow'].map((id) => {
+    const r = solveFanSystem({ ...p, sefPreset: id }, false);
+    return {
+      id,
+      label: SEF_PRESETS[id].short,
+      Q: r.op.Q,
+      dpStatic: r.op.dpStatic,
+      dpSefPa: r.sef.dpSefPa,
+      etaS: r.op.etaS * 100,
+      splDba: r.acoustics.splDba
+    };
+  });
+
   const bladesCurve = [];
-  for (let z = 3; z <= 13; z += 2) {
+  for (let z = 3; z <= 15; z += 2) {
     const r = solveFanSystem({ ...p, blades: z }, false);
     bladesCurve.push({ x: z, Q: r.op.Q, dpStatic: r.op.dpStatic, etaS: r.op.etaS * 100, splDba: r.acoustics.splDba });
   }
 
-  return { sweepCurve, rpmCurve, gapCurve, statorCompare, bladesCurve };
+  return { sweepCurve, rpmCurve, gapCurve, gapSimMode, gapCurRef, statorCompare, sefCompare, bladesCurve };
 }

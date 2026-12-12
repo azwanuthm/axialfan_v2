@@ -1,4 +1,4 @@
-// Enjin Paparan 3D Three.js — Tema Bright Studio (#F8FAFC) dengan Mod Keratan (Clipping)
+// Enjin Paparan 3D Three.js — Tema Bright Studio (#F8FAFC) dengan Mod Keratan (v3.1)
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
@@ -20,7 +20,6 @@ export function createViewer(container) {
   controls.enableDamping = true;
   controls.dampingFactor = 0.08;
 
-  // Pencahayaan Studio Cerah 3-Titik
   scene.add(new THREE.HemisphereLight(0xffffff, 0x94a3b8, 1.25));
   const keyLight = new THREE.DirectionalLight(0xffffff, 1.55);
   keyLight.position.set(360, 520, 480);
@@ -35,15 +34,12 @@ export function createViewer(container) {
   rimLight.position.set(-220, 320, -450);
   scene.add(rimLight);
 
-  // Grid Perspektif Halus di lantai (-Y)
   const grid = new THREE.GridHelper(1400, 35, 0xcbd5e1, 0xe2e8f0);
   grid.position.y = -320;
   scene.add(grid);
 
-  // Satah Keratan (Clipping Plane) pada X = 0 untuk memeriksa kelegaan hujung, bore & OGV
   const sectionPlane = new THREE.Plane(new THREE.Vector3(-1, 0, 0), 0);
 
-  // Kumpulan 3D Terurus
   const rotorGroup = new THREE.Group();
   const singleBladeGroup = new THREE.Group();
   const ductGroup = new THREE.Group();
