@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Studio CAD Kipas Paksi Industri HVAC (v3.2)</title>
+  <title>Studio CAD Kipas Paksi Industri HVAC (v3.2.1)</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
     html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; font-family: Inter, system-ui, sans-serif; background: #f8fafc; color: #0f172a; }
@@ -14,7 +14,7 @@
     .panel-glass { background: rgba(255, 255, 255, 0.94); backdrop-filter: blur(10px); border: 1px solid rgba(203, 213, 225, 0.9); box-shadow: 0 10px 28px rgba(15, 23, 42, 0.08); }
     #rightPanel.expanded { left: 356px !important; width: auto !important; right: 10px !important; top: 82px !important; }
     #rightPanel.expanded .charts-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-    #rightPanel.expanded canvas.chart-cv { height: 290px !important; }
+    #rightPanel.expanded .chart-card { min-height: 310px; }
     @media (max-width: 1279px) {
       #leftPanel { width: 310px; }
       #rightPanel { width: 325px; }
@@ -76,15 +76,15 @@
 
   <!-- PANEL KAWALAN KIRI (PADAT 2-LAJUR, FIT 100VH) -->
   <aside id="leftPanel" class="panel-glass fixed top-2.5 left-2.5 bottom-2.5 z-30 w-[338px] rounded-2xl p-3 flex flex-col gap-2 overflow-hidden">
-    <div class="flex items-center justify-between gap-2">
+    <div class="flex items-center justify-between gap-2 shrink-0">
       <div>
-        <div class="text-[9px] font-extrabold uppercase tracking-wider text-blue-600">STUDIO CAD &amp; MAKMAL SWFS • v3.2</div>
+        <div class="text-[9px] font-extrabold uppercase tracking-wider text-blue-600">STUDIO CAD &amp; MAKMAL SWFS • v3.2.1</div>
         <h1 class="text-[15px] font-extrabold text-slate-900 leading-tight">Kipas Paksi Industri HVAC</h1>
       </div>
       <span id="badgeCustom" class="hidden rounded-full bg-amber-100 px-2 py-0.5 text-[9.5px] font-extrabold text-amber-800">Tersuai</span>
     </div>
 
-    <div class="grid grid-cols-4 gap-1 rounded-xl bg-slate-100 p-0.5 border border-slate-200 text-[10.5px]">
+    <div class="grid grid-cols-4 gap-1 rounded-xl bg-slate-100 p-0.5 border border-slate-200 text-[10.5px] shrink-0">
       <button id="tabRotor" class="rounded-lg bg-white py-1 font-extrabold text-blue-700 shadow-sm">1. Rotor</button>
       <button id="tabBlade" class="rounded-lg py-1 font-bold text-slate-600 hover:text-slate-900">2. Bilah</button>
       <button id="tabOps" class="rounded-lg py-1 font-bold text-slate-600 hover:text-slate-900">3. Operasi</button>
@@ -92,7 +92,7 @@
     </div>
 
     <div class="flex-1 overflow-y-auto pr-0.5 space-y-2">
-      <!-- TAB 1: ROTOR & PRATETAP (PADAT 2-LAJUR) -->
+      <!-- TAB 1: ROTOR & PRATETAP -->
       <div id="paneRotor" class="space-y-2">
         <div class="rounded-xl bg-slate-50 p-2 border border-slate-200 space-y-1.5">
           <div class="text-[10.5px] font-extrabold text-slate-800">Pratetap Industri HVAC (50 Hz IEC)</div>
@@ -199,7 +199,7 @@
         </div>
       </div>
 
-      <!-- TAB 3: OPERASI, AMCA 201 SEF & OGV (PADAT 2-LAJUR) -->
+      <!-- TAB 3: OPERASI, AMCA 201 SEF & OGV -->
       <div id="paneOps" class="hidden space-y-2">
         <div class="rounded-xl bg-amber-50/70 border border-amber-200 p-2 space-y-1.5">
           <div class="flex items-center justify-between">
@@ -217,7 +217,6 @@
           </div>
         </div>
 
-        <!-- BAHARU v3.2: AMCA 201 System Effect Factor (SEF) -->
         <div class="rounded-xl bg-orange-50/70 border border-orange-200 p-2 space-y-1.5">
           <div class="flex items-center justify-between">
             <span class="text-[10.5px] font-extrabold text-orange-900">Pemasangan Tapak (AMCA 201 SEF)</span>
@@ -267,12 +266,12 @@
       </div>
     </div>
 
-    <div id="footerConfigCode" class="pt-1 border-t border-slate-200 text-[9.5px] font-mono text-slate-500 truncate"></div>
+    <div id="footerConfigCode" class="pt-1 border-t border-slate-200 text-[9.5px] font-mono text-slate-500 truncate shrink-0"></div>
   </aside>
 
-  <!-- PANEL TELEMETRI & GRAF KANAN (360PX PADAT, KPI 3x2, SUB-TAB [GRAF | DIAGNOSTIK]) -->
+  <!-- PANEL TELEMETRI & GRAF KANAN (360PX PADAT, KPI 3x2, BEKAS KANVAS TERKUNCI SIFAR LIMPAHAN) -->
   <aside id="rightPanel" class="panel-glass fixed top-[74px] right-2.5 bottom-2.5 z-20 w-[360px] rounded-2xl p-2.5 flex flex-col gap-1.5 overflow-hidden transition-all">
-    <div class="flex items-center justify-between gap-1">
+    <div class="flex items-center justify-between gap-1 shrink-0">
       <div class="flex items-center gap-1 rounded-lg bg-slate-100 p-0.5 text-[10px]">
         <button id="subTabCharts" class="rounded-md bg-white px-2 py-0.5 font-extrabold text-blue-700 shadow-sm">Graf &amp; Telemetri</button>
         <button id="subTabDiag" class="rounded-md px-2 py-0.5 font-bold text-slate-600 hover:text-slate-900">Diagnostik <span id="diagCountBadge" class="ml-0.5 rounded-full bg-emerald-100 px-1.5 text-[9px] text-emerald-700">0</span></button>
@@ -280,8 +279,8 @@
       <button id="btnExpandCharts" class="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-bold text-slate-700 hover:bg-blue-50 hover:text-blue-700">⤢ Besarkan</button>
     </div>
 
-    <!-- 6 Kad KPI Gelap (3x2 Padat: jimat ~75px ketinggian!) -->
-    <div class="grid grid-cols-3 gap-1">
+    <!-- 6 Kad KPI Gelap (3x2 Padat) -->
+    <div class="grid grid-cols-3 gap-1 shrink-0">
       <div class="rounded-lg bg-slate-900 p-1.5 text-white">
         <div class="text-[8.5px] font-bold text-slate-400">Aliran (Q)</div>
         <div id="kpiFlow" class="text-[12.5px] font-extrabold font-mono text-sky-400 leading-tight">0.00 m³/s</div>
@@ -314,25 +313,27 @@
       </div>
     </div>
 
-    <!-- Bar Perbandingan Delta Kunci (A) -->
-    <div id="deltaBanner" class="hidden rounded-lg border border-purple-200 bg-purple-50 px-2 py-1 text-[9.5px] font-bold text-purple-900"></div>
+    <div id="deltaBanner" class="hidden shrink-0 rounded-lg border border-purple-200 bg-purple-50 px-2 py-1 text-[9.5px] font-bold text-purple-900"></div>
 
-    <!-- Jalur Ringkas 1-Baris Status Diagnostik (boleh klik terus ke tab Diagnostik) -->
-    <button id="diagQuickStrip" class="w-full text-left rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-[9.5px] font-bold text-emerald-800 truncate"></button>
+    <button id="diagQuickStrip" class="shrink-0 w-full text-left rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-[9.5px] font-bold text-emerald-800 truncate"></button>
 
-    <!-- SUB-PANEL 1: GRAF KONTEKS 2D (FIT SINGLE-VIEWPORT) -->
-    <div id="rightPaneCharts" class="flex-1 flex flex-col gap-1.5 min-h-0 overflow-y-auto">
+    <!-- SUB-PANEL 1: GRAF KONTEKS 2D (Kunci tinggi kanvas dengan relative + absolute inset-0) -->
+    <div id="rightPaneCharts" class="flex-1 flex flex-col gap-1.5 min-h-0 overflow-hidden">
       <div class="charts-grid flex-1 flex flex-col gap-1.5 min-h-0">
-        <div class="flex-1 rounded-xl border border-slate-200 bg-white p-1.5 flex flex-col min-h-[150px]">
-          <div id="chartTitleTop" class="text-[10px] font-extrabold text-slate-800 mb-0.5 truncate">Lengkung P-Q</div>
-          <canvas id="canvasChartTop" class="chart-cv w-full flex-1 cursor-crosshair"></canvas>
+        <div class="chart-card flex-1 rounded-xl border border-slate-200 bg-white p-1.5 flex flex-col min-h-[140px] overflow-hidden">
+          <div id="chartTitleTop" class="shrink-0 text-[10px] font-extrabold text-slate-800 mb-0.5 truncate">Lengkung P-Q</div>
+          <div class="relative flex-1 min-h-0 w-full overflow-hidden">
+            <canvas id="canvasChartTop" class="chart-cv absolute inset-0 w-full h-full cursor-crosshair"></canvas>
+          </div>
         </div>
-        <div class="flex-1 rounded-xl border border-slate-200 bg-white p-1.5 flex flex-col min-h-[145px]">
-          <div id="chartTitleBot" class="text-[10px] font-extrabold text-slate-800 mb-0.5 truncate">Kecekapan &amp; Kuasa Aci</div>
-          <canvas id="canvasChartBot" class="chart-cv w-full flex-1 cursor-crosshair"></canvas>
+        <div class="chart-card flex-1 rounded-xl border border-slate-200 bg-white p-1.5 flex flex-col min-h-[140px] overflow-hidden">
+          <div id="chartTitleBot" class="shrink-0 text-[10px] font-extrabold text-slate-800 mb-0.5 truncate">Kecekapan &amp; Kuasa Aci</div>
+          <div class="relative flex-1 min-h-0 w-full overflow-hidden">
+            <canvas id="canvasChartBot" class="chart-cv absolute inset-0 w-full h-full cursor-crosshair"></canvas>
+          </div>
         </div>
       </div>
-      <div id="chartReadout" class="rounded-lg bg-slate-100 px-2 py-1 text-[9.5px] font-mono text-slate-700 truncate"></div>
+      <div id="chartReadout" class="shrink-0 rounded-lg bg-slate-100 px-2 py-1 text-[9.5px] font-mono text-slate-700 leading-tight break-words"></div>
     </div>
 
     <!-- SUB-PANEL 2: NARATIF SEBAB-AKIBAT & DIAGNOSTIK PENUH -->
@@ -352,7 +353,7 @@
   <div id="guideModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
     <div class="w-full max-w-xl rounded-2xl bg-white p-5 shadow-2xl border border-slate-200 space-y-3 text-xs text-slate-700">
       <div class="flex items-center justify-between border-b pb-2">
-        <h2 class="text-sm font-extrabold text-slate-900">Panduan Studio CAD Kipas HVAC v3.2 &amp; Validasi SWFS</h2>
+        <h2 class="text-sm font-extrabold text-slate-900">Panduan Studio CAD Kipas HVAC v3.2.1 &amp; Validasi SWFS</h2>
         <button id="btnCloseGuide" class="rounded-lg px-2 py-1 font-bold text-slate-500 hover:bg-slate-100">Tutup ✕</button>
       </div>
       <ol class="list-decimal pl-5 space-y-1.5 leading-relaxed">

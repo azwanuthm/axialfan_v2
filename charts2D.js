@@ -1,11 +1,12 @@
-// Enjin Graf 2D Interaktif (v3.1): ctx.clip(), Paksi-Y Kanan Kuasa Aci (kW), Lengkung AMCA 201 SEF & Kursor Segerak 4-Tab
+// Enjin Graf 2D Interaktif (v3.2.1): Kunci saiz bekas, reset keadaan ctx, Segi Tiga Halaju & Profil C4 bersih, Paksi-Y Kanan kW & SEF
 import { c4Surfaces, getChord, lerp } from './fanMath.js';
 
 function prepCanvas(canvas) {
-  const rect = canvas.getBoundingClientRect();
+  const parent = canvas.parentElement;
+  const rect = parent ? parent.getBoundingClientRect() : canvas.getBoundingClientRect();
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const w = Math.max(240, Math.round(rect.width || canvas.clientWidth || 310));
-  const h = Math.max(135, Math.round(rect.height || canvas.clientHeight || 165));
+  const w = Math.max(220, Math.round(rect.width || 320));
+  const h = Math.max(120, Math.round(rect.height || 160));
   if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
     canvas.width = w * dpr;
     canvas.height = h * dpr;
@@ -13,6 +14,13 @@ function prepCanvas(canvas) {
   const ctx = canvas.getContext('2d');
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
+  // Tetapkan semula semua keadaan lukisan supaya tiada kebocoran antara Tab 1/2/3/4
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.setLineDash([]);
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = '#0f172a';
+  ctx.fillStyle = '#0f172a';
   return { ctx, w, h };
 }
 
@@ -22,7 +30,7 @@ function drawGridAndAxes(ctx, pad, w, h, xLabel, yLabel, xMin, xMax, yMin, yMax,
 
   ctx.strokeStyle = '#e2e8f0';
   ctx.lineWidth = 1;
-  ctx.font = '9.5px Inter, system-ui, sans-serif';
+  ctx.font = '9px Inter, system-ui, sans-serif';
   ctx.fillStyle = '#64748b';
 
   for (let i = 0; i <= 4; i++) {
@@ -53,7 +61,7 @@ function drawGridAndAxes(ctx, pad, w, h, xLabel, yLabel, xMin, xMax, yMin, yMax,
     ctx.stroke();
     const val = xMin + ((xMax - xMin) * i) / 4;
     ctx.textAlign = 'center';
-    ctx.fillText(Math.abs(val) >= 10 ? val.toFixed(0) : val.toFixed(2), x, h - 5);
+    ctx.fillText(Math.abs(val) >= 10 ? val.toFixed(0) : val.toFixed(2), x, pad.t + ph + 11);
   }
 
   ctx.strokeStyle = '#94a3b8';
@@ -68,9 +76,9 @@ function drawGridAndAxes(ctx, pad, w, h, xLabel, yLabel, xMin, xMax, yMin, yMax,
   ctx.stroke();
 
   ctx.fillStyle = '#334155';
-  ctx.font = 'bold 9.5px Inter, sans-serif';
-  ctx.textAlign = 'right';
-  ctx.fillText(xLabel, pad.l + pw, h - 16);
+  ctx.font = 'bold 9px Inter, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(xLabel, pad.l + pw / 2, h - 3);
   ctx.textAlign = 'left';
   ctx.fillText(yLabel, pad.l + 4, pad.t - 6);
 
@@ -139,10 +147,10 @@ export function renderContextCharts({
   sensitivityVar,
   hoverNorm
 }) {
-  const pad = { l: 42, r: 16, t: 22, b: 26 };
-  const padDual = { l: 42, r: 38, t: 22, b: 26 };
+  const pad = { l: 42, r: 14, t: 20, b: 30 };
+  const padDual = { l: 42, r: 36, t: 20, b: 30 };
 
-  // TAB 1 (Rotor) & TAB 3 (Operasi & SEF): Lengkung P-Q + Kecekapan & Kuasa Aci (Paksi-Y Kanan)
+  // TAB 1 (Rotor) & TAB 3 (Operasi & SEF): Lengkung P-Q + Kecekapan & Kuasa Aci
   if (tab === 'rotor' || tab === 'ops') {
     const hasSEF = res.sef.cSef > 0;
     titleTopEl.textContent = hasSEF
@@ -153,12 +161,10 @@ export function renderContextCharts({
     const maxQ = Math.max(res.qFree, lockedA ? lockedA.qFree : 0) * 1.05;
     const maxP = Math.max(res.shutoffPa, res.op.dpTotal * 1.25, lockedA ? lockedA.shutoffPa : 0) * 1.12;
 
-    // --- GRAF ATAS: P-Q ---
     const top = prepCanvas(canvasTop);
     const ax1 = drawGridAndAxes(top.ctx, pad, top.w, top.h, 'Aliran Q (m³/s)', 'Tekanan (Pa)', 0, maxQ, 0, maxP);
 
     withClip(top.ctx, pad, ax1.pw, ax1.ph, () => {
-      // Lengkung Rintangan Ideal K_sys
       drawPolyline(
         top.ctx,
         res.curvePQ.map((c) => ({ x: c.Q, y: c.dpSysIdeal })),
@@ -168,7 +174,6 @@ export function renderContextCharts({
         hasSEF ? 1.5 : 1.9,
         [5, 4]
       );
-      // Jika SEF > 0, papar lengkung efektif K_sys + dK_SEF yang beranjak ke kiri!
       if (hasSEF) {
         drawPolyline(
           top.ctx,
@@ -180,7 +185,6 @@ export function renderContextCharts({
           [4, 2]
         );
       }
-      // Kunci (A)
       if (lockedA) {
         drawPolyline(
           top.ctx,
@@ -196,7 +200,6 @@ export function renderContextCharts({
         top.ctx.arc(ax1.toX(lockedA.op.Q), ax1.toY(Math.max(0, lockedA.op.dpStatic)), 4, 0, Math.PI * 2);
         top.ctx.fill();
       }
-      // ΔPt & ΔPs semasa
       drawPolyline(
         top.ctx,
         res.curvePQ.map((c) => ({ x: c.Q, y: Math.max(0, c.dpTotal) })),
@@ -212,35 +215,32 @@ export function renderContextCharts({
         ax1.toX,
         ax1.toY,
         '#2563eb',
-        2.5
+        2.4
       );
-
-      // Titik Operasi Semasa
       top.ctx.fillStyle = '#0f172a';
       top.ctx.beginPath();
-      top.ctx.arc(ax1.toX(res.op.Q), ax1.toY(Math.max(0, res.op.dpStatic)), 5, 0, Math.PI * 2);
+      top.ctx.arc(ax1.toX(res.op.Q), ax1.toY(Math.max(0, res.op.dpStatic)), 4.8, 0, Math.PI * 2);
       top.ctx.fill();
       top.ctx.strokeStyle = '#fff';
       top.ctx.lineWidth = 1.6;
       top.ctx.stroke();
     });
 
-    top.ctx.font = 'bold 9px Inter, sans-serif';
+    top.ctx.font = 'bold 8.5px Inter, sans-serif';
     top.ctx.textAlign = 'right';
     top.ctx.fillStyle = '#2563eb';
-    top.ctx.fillText('— ΔPs', top.w - 14, 14);
+    top.ctx.fillText('— ΔPs', top.w - 12, 13);
     top.ctx.fillStyle = '#0284c7';
-    top.ctx.fillText('·· ΔPt', top.w - 54, 14);
+    top.ctx.fillText('·· ΔPt', top.w - 50, 13);
     top.ctx.fillStyle = hasSEF ? '#ef4444' : '#d97706';
-    top.ctx.fillText(hasSEF ? '-- K+SEF' : '-- K_sys', top.w - 92, 14);
+    top.ctx.fillText(hasSEF ? '-- K+SEF' : '-- K_sys', top.w - 88, 13);
     if (lockedA) {
       top.ctx.fillStyle = '#9333ea';
-      top.ctx.fillText('-- (A)', top.w - 144, 14);
+      top.ctx.fillText('-- (A)', top.w - 138, 13);
     }
-
     drawHoverLine(top.ctx, hoverNorm, pad, ax1.pw, ax1.ph);
 
-    // --- GRAF BAWAH: Kecekapan (%) + Kuasa Aci (kW pada paksi kanan!) ---
+    // Graf Bawah: Kecekapan & Kuasa Aci
     const bot = prepCanvas(canvasBot);
     const maxKw = Math.max(
       0.5,
@@ -274,34 +274,10 @@ export function renderContextCharts({
           [5, 4]
         );
       }
-      // Kuasa Aci (kW) pada paksi kanan
-      drawPolyline(
-        bot.ctx,
-        res.curvePQ.map((c) => ({ x: c.Q, y: c.pShaftW / 1000 })),
-        ax2.toX,
-        ax2.toYR,
-        '#ea580c',
-        2.0
-      );
-      drawPolyline(
-        bot.ctx,
-        res.curvePQ.map((c) => ({ x: c.Q, y: c.etaT * 100 })),
-        ax2.toX,
-        ax2.toY,
-        '#0ea5e9',
-        1.6,
-        [4, 3]
-      );
-      drawPolyline(
-        bot.ctx,
-        res.curvePQ.map((c) => ({ x: c.Q, y: c.etaS * 100 })),
-        ax2.toX,
-        ax2.toY,
-        '#10b981',
-        2.3
-      );
+      drawPolyline(bot.ctx, res.curvePQ.map((c) => ({ x: c.Q, y: c.pShaftW / 1000 })), ax2.toX, ax2.toYR, '#ea580c', 2.0);
+      drawPolyline(bot.ctx, res.curvePQ.map((c) => ({ x: c.Q, y: c.etaT * 100 })), ax2.toX, ax2.toY, '#0ea5e9', 1.6, [4, 3]);
+      drawPolyline(bot.ctx, res.curvePQ.map((c) => ({ x: c.Q, y: c.etaS * 100 })), ax2.toX, ax2.toY, '#10b981', 2.3);
 
-      // Garis tegak titik operasi
       bot.ctx.save();
       bot.ctx.strokeStyle = '#0f172a';
       bot.ctx.setLineDash([2, 2]);
@@ -312,15 +288,14 @@ export function renderContextCharts({
       bot.ctx.restore();
     });
 
-    bot.ctx.font = 'bold 9px Inter, sans-serif';
+    bot.ctx.font = 'bold 8.5px Inter, sans-serif';
     bot.ctx.textAlign = 'right';
     bot.ctx.fillStyle = '#ea580c';
-    bot.ctx.fillText('— kW (kanan)', bot.w - 40, 14);
+    bot.ctx.fillText('— kW', bot.w - 38, 13);
     bot.ctx.fillStyle = '#059669';
-    bot.ctx.fillText('— ηs%', bot.w - 110, 14);
+    bot.ctx.fillText('— ηs%', bot.w - 76, 13);
     bot.ctx.fillStyle = '#0284c7';
-    bot.ctx.fillText('-- ηt%', bot.w - 148, 14);
-
+    bot.ctx.fillText('-- ηt%', bot.w - 114, 13);
     drawHoverLine(bot.ctx, hoverNorm, padDual, ax2.pw, ax2.ph);
 
     if (hoverNorm !== null) {
@@ -333,7 +308,7 @@ export function renderContextCharts({
     return;
   }
 
-  // TAB 2 (Bilah & Profil): Keratan C4 + Segi Tiga Halaju & Taburan Jejari AoA (Kursor Aktif!)
+  // TAB 2 (Bilah & Profil): Keratan C4 (Kiri) + Segi Tiga Halaju Penuh (Kanan) & Taburan AoA (Bawah)
   if (tab === 'blade') {
     const activeIdx =
       hoverNorm !== null
@@ -346,29 +321,37 @@ export function renderContextCharts({
 
     const top = prepCanvas(canvasTop);
     const ctx = top.ctx;
-    const midX = top.w * 0.48;
+    const midX = Math.round(top.w * 0.46);
     const p = res.params;
+
+    // --- KIRI: Profil Aerofoil C4 (terklip kemas dalam separuh kiri) ---
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, midX - 2, top.h);
+    ctx.clip();
+
     const thick = lerp(p.rootThick, p.tipThick, st.s);
     const camber = lerp(p.rootCamber, p.tipCamber, st.s);
     const chord = getChord(st.s, p);
-    const { upper, lower } = c4Surfaces(camber, thick, chord, p.teMin, 26);
+    const { upper, lower } = c4Surfaces(camber, thick, chord, p.teMin, 28);
     const pts = [...upper.slice().reverse(), ...lower.slice(1)];
-    const aw = midX - 24;
-    const ay0 = top.h * 0.56;
+    const aw = Math.max(60, midX - 20);
+    const ay0 = Math.round(top.h * 0.57);
 
     ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(12, ay0);
-    ctx.lineTo(12 + aw, ay0);
+    ctx.moveTo(8, ay0);
+    ctx.lineTo(8 + aw, ay0);
     ctx.stroke();
 
     ctx.strokeStyle = '#2563eb';
     ctx.fillStyle = 'rgba(37,99,235,0.16)';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 1.9;
     ctx.beginPath();
     pts.forEach((pt, idx) => {
-      const x = 12 + pt.x * aw;
-      const y = ay0 - pt.y * aw;
+      const x = 8 + pt.x * aw;
+      const y = ay0 - pt.y * aw * 1.15;
       if (idx === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
     });
@@ -376,23 +359,50 @@ export function renderContextCharts({
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = '#334155';
-    ctx.font = 'bold 9.5px Inter, sans-serif';
-    ctx.fillText(`c=${chord.toFixed(0)}mm | f=${camber.toFixed(1)}% | t=${thick.toFixed(1)}%`, 10, 14);
-    ctx.fillStyle = '#64748b';
-    ctx.font = '9px Inter, sans-serif';
-    ctx.fillText(`Re=${Math.round(st.Re / 1000)}k | σ=${(st.solidity * 100).toFixed(0)}% | Λ=${st.lamDeg.toFixed(1)}°`, 10, top.h - 7);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#0f172a';
+    ctx.font = 'bold 9px Inter, sans-serif';
+    ctx.fillText(`c=${chord.toFixed(0)}mm | f=${camber.toFixed(1)}% | t=${thick.toFixed(1)}%`, 6, 13);
+    ctx.fillStyle = '#475569';
+    ctx.font = '8.5px Inter, sans-serif';
+    ctx.fillText(`Re=${Math.round(st.Re / 1000)}k | σ=${(st.solidity * 100).toFixed(0)}% | Λ=${st.lamDeg.toFixed(1)}°`, 6, top.h - 6);
+    ctx.restore();
 
+    // Garis pemisah menegak tengah
     ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(midX + 4, 8);
-    ctx.lineTo(midX + 4, top.h - 8);
+    ctx.moveTo(midX, 6);
+    ctx.lineTo(midX, top.h - 6);
     ctx.stroke();
 
-    const ox = midX + 20;
-    const oy = top.h - 22;
-    const maxV = Math.max(st.U, st.Vz, 8);
-    const sc = Math.min((top.w - ox - 28) / maxV, (oy - 24) / maxV);
+    // --- KANAN: Segi Tiga Halaju (U, Vz, W & Garis Twist berskala penuh dalam bekas kanan) ---
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(midX + 1, 0, top.w - midX - 1, top.h);
+    ctx.clip();
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#0f172a';
+    ctx.font = 'bold 9px Inter, sans-serif';
+    ctx.fillText(`β=${st.betaDeg.toFixed(1)}° | Twist=${st.twistDeg.toFixed(1)}°`, midX + 8, 13);
+    ctx.fillStyle = st.aoaDeg > st.aoaStall ? '#dc2626' : '#059669';
+    ctx.fillText(`α=${st.aoaDeg.toFixed(1)}° (Stall ${st.aoaStall.toFixed(1)}°)`, midX + 8, 25);
+
+    const padL = midX + 14;
+    const padR = 40;
+    const padT = 36;
+    const padB = 22;
+    const availW = Math.max(55, top.w - padL - padR);
+    const availH = Math.max(45, top.h - padT - padB);
+
+    const twRad = (st.twistDeg * Math.PI) / 180;
+    const maxVHoriz = Math.max(st.U, 5);
+    const maxVVert = Math.max(st.Vz, st.U * Math.tan(Math.min(1.25, twRad)) * 0.72, 5);
+    const sc = Math.min(availW / maxVHoriz, availH / maxVVert);
+
+    const ox = padL;
+    const oy = top.h - padB;
     const ux = ox + st.U * sc;
     const vy = oy - st.Vz * sc;
 
@@ -407,35 +417,46 @@ export function renderContextCharts({
       const ang = Math.atan2(y2 - y1, x2 - x1);
       ctx.beginPath();
       ctx.moveTo(x2, y2);
-      ctx.lineTo(x2 - 6 * Math.cos(ang - 0.4), y2 - 6 * Math.sin(ang - 0.4));
-      ctx.lineTo(x2 - 6 * Math.cos(ang + 0.4), y2 - 6 * Math.sin(ang + 0.4));
+      ctx.lineTo(x2 - 6 * Math.cos(ang - 0.42), y2 - 6 * Math.sin(ang - 0.42));
+      ctx.lineTo(x2 - 6 * Math.cos(ang + 0.42), y2 - 6 * Math.sin(ang + 0.42));
       ctx.closePath();
       ctx.fill();
     };
-    arrow(ox, oy, ux, oy, '#2563eb');
-    arrow(ux, oy, ux, vy, '#10b981');
-    arrow(ox, oy, ux, vy, '#6366f1');
 
-    const twRad = (st.twistDeg * Math.PI) / 180;
+    // Garis merah putus-putus arah Kord/Twist (panjang berskala tepat dengan W)
+    const wLen = Math.hypot(ux - ox, oy - vy);
+    const twistLen = Math.min(wLen * 1.05, availW * 1.05);
     ctx.save();
     ctx.setLineDash([4, 3]);
     ctx.strokeStyle = '#ef4444';
     ctx.lineWidth = 1.6;
     ctx.beginPath();
     ctx.moveTo(ox, oy);
-    ctx.lineTo(ox + 64 * Math.cos(twRad), oy - 64 * Math.sin(twRad));
+    ctx.lineTo(ox + twistLen * Math.cos(twRad), oy - twistLen * Math.sin(twRad));
     ctx.stroke();
     ctx.restore();
 
-    ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 9.5px Inter, sans-serif';
-    ctx.fillText(`β=${st.betaDeg.toFixed(1)}° | Twist=${st.twistDeg.toFixed(1)}° | α=${st.aoaDeg.toFixed(1)}°`, midX + 12, 14);
-    ctx.fillStyle = '#2563eb';
-    ctx.fillText(`U=${st.U.toFixed(1)}`, ox + 6, oy + 12);
-    ctx.fillStyle = '#059669';
-    ctx.fillText(`Vz=${st.Vz.toFixed(1)}`, ux - 22, (oy + vy) / 2);
+    // Vektor U (biru), Vz (hijau), W (indigo)
+    arrow(ox, oy, ux, oy, '#2563eb');
+    arrow(ux, oy, ux, vy, '#10b981');
+    arrow(ox, oy, ux, vy, '#6366f1');
 
-    // Graf Bawah Tab 2: AoA(r) vs Had Stall dengan ctx.clip()
+    // Label U, Vz, W di luar sisi segitiga supaya tidak bertindih
+    ctx.font = 'bold 8.5px Inter, sans-serif';
+    ctx.fillStyle = '#2563eb';
+    ctx.textAlign = 'center';
+    ctx.fillText(`U=${st.U.toFixed(1)}`, (ox + ux) / 2, oy + 12);
+
+    ctx.fillStyle = '#059669';
+    ctx.textAlign = 'left';
+    ctx.fillText(`Vz=${st.Vz.toFixed(1)}`, ux + 4, (oy + vy) / 2 + 3);
+
+    ctx.fillStyle = '#4f46e5';
+    ctx.textAlign = 'right';
+    ctx.fillText(`W=${st.W.toFixed(1)}`, Math.max(ox + 34, (ox + ux) / 2 - 4), (oy + vy) / 2 - 5);
+    ctx.restore();
+
+    // --- BAWAH: Taburan Jejari AoA(r) vs Had Stall ---
     const bot = prepCanvas(canvasBot);
     const ax2 = drawGridAndAxes(bot.ctx, pad, bot.w, bot.h, 'Span Jejari (Root 0 → Tip 1)', 'Sudut (°)', 0, 1, -5, 22);
 
@@ -451,15 +472,15 @@ export function renderContextCharts({
       bot.ctx.fill();
     });
 
-    bot.ctx.font = 'bold 9px Inter, sans-serif';
+    bot.ctx.font = 'bold 8.5px Inter, sans-serif';
     bot.ctx.textAlign = 'right';
     bot.ctx.fillStyle = '#2563eb';
-    bot.ctx.fillText('— α Sebenar', bot.w - 14, 14);
+    bot.ctx.fillText('— α Sebenar', bot.w - 12, 13);
     bot.ctx.fillStyle = '#ef4444';
-    bot.ctx.fillText('-- Had Stall', bot.w - 82, 14);
+    bot.ctx.fillText('-- Had Stall', bot.w - 78, 13);
 
     drawHoverLine(bot.ctx, hoverNorm, pad, ax2.pw, ax2.ph);
-    readoutEl.textContent = `${hoverNorm !== null ? 'Kursor ' : ''}Stesen s=${(st.s * 100).toFixed(0)}%: α=${st.aoaDeg.toFixed(1)}° (Stall ${st.aoaStall.toFixed(1)}°) | CL=${st.cl.toFixed(2)} | CD=${st.cd.toFixed(3)} | Λ=${st.lamDeg.toFixed(1)}°`;
+    readoutEl.textContent = `${hoverNorm !== null ? 'Kursor ' : ''}s=${(st.s * 100).toFixed(0)}%: α=${st.aoaDeg.toFixed(1)}° (Stall ${st.aoaStall.toFixed(1)}°) | CL=${st.cl.toFixed(2)} | CD=${st.cd.toFixed(3)} | Λ=${st.lamDeg.toFixed(1)}°`;
     return;
   }
 
@@ -490,7 +511,7 @@ export function renderContextCharts({
       top.ctx.fillText(isSef ? `${val.toFixed(2)}` : `${val.toFixed(0)}%`, x + barW / 2, y - 4);
       top.ctx.fillStyle = '#475569';
       top.ctx.font = '8.5px Inter, sans-serif';
-      top.ctx.fillText(b.label.slice(0, isSef ? 8 : 10), x + barW / 2, top.h - 7);
+      top.ctx.fillText(b.label.slice(0, isSef ? 8 : 10), x + barW / 2, top.h - 10);
     });
   } else if (sens) {
     const map = {
@@ -515,7 +536,6 @@ export function renderContextCharts({
     const yMax = Math.max(...ys) * 1.06 + 0.5;
     const ax1 = drawGridAndAxes(top.ctx, pad, top.w, top.h, cfg.xLbl, cfg.yLbl, xMin, xMax, yMin, yMax);
 
-    // Koordinat titik semasa (diperbetulkan bagi axialGap apabila statorMode==='none'!)
     const curX =
       sensitivityVar === 'rpm'
         ? res.params.testRPM
@@ -549,7 +569,6 @@ export function renderContextCharts({
     }
   }
 
-  // Graf Bawah Tab 4: Pecahan Sumbangan Akustik (termasuk AMCA 201 SEF!)
   titleBotEl.textContent = 'Pecahan Sumbangan Akustik (dBA @ 1m)';
   const bot = prepCanvas(canvasBot);
   const ac = res.acoustics;
@@ -562,20 +581,20 @@ export function renderContextCharts({
     { lbl: 'Stall/Sol', val: ac.dLStall + ac.dLSol, col: '#ef4444' }
   ];
 
-  const rowH = (bot.h - 18) / items.length;
+  const rowH = (bot.h - 14) / items.length;
   items.forEach((it, idx) => {
-    const y = 10 + idx * rowH;
+    const y = 8 + idx * rowH;
     bot.ctx.fillStyle = '#334155';
-    bot.ctx.font = 'bold 9.5px Inter, sans-serif';
+    bot.ctx.font = 'bold 9px Inter, sans-serif';
     bot.ctx.textAlign = 'left';
     bot.ctx.fillText(it.lbl, 8, y + 10);
 
-    const barMaxW = bot.w - 135;
+    const barMaxW = Math.max(40, bot.w - 134);
     const frac = idx === 0 ? Math.min(1, it.val / 95) : Math.min(1, Math.abs(it.val) / 10);
     bot.ctx.fillStyle = '#f1f5f9';
-    bot.ctx.fillRect(78, y + 2, barMaxW, 10);
+    bot.ctx.fillRect(76, y + 2, barMaxW, 10);
     bot.ctx.fillStyle = it.col;
-    bot.ctx.fillRect(78, y + 2, Math.max(3, frac * barMaxW), 10);
+    bot.ctx.fillRect(76, y + 2, Math.max(3, frac * barMaxW), 10);
 
     bot.ctx.fillStyle = '#0f172a';
     bot.ctx.textAlign = 'right';
@@ -584,6 +603,6 @@ export function renderContextCharts({
   });
 
   if (hoverNorm === null || sensitivityVar === 'stator' || sensitivityVar === 'sef') {
-    readoutEl.textContent = `Jumlah Akustik: ${ac.splDba.toFixed(1)} dBA @ 1m | BPF=${ac.bpfHz.toFixed(0)} Hz | GCD(Z,S)=${ac.gcdZS} | SEF +${res.sef.dpSefPa.toFixed(0)} Pa`;
+    readoutEl.textContent = `Akustik: ${ac.splDba.toFixed(1)} dBA @ 1m | BPF=${ac.bpfHz.toFixed(0)} Hz | GCD(Z,S)=${ac.gcdZS} | SEF +${res.sef.dpSefPa.toFixed(0)} Pa`;
   }
 }
