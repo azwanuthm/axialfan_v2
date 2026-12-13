@@ -1,4 +1,4 @@
-// Modul Eksport Laporan Perbandingan .HTML Luar Talian (Dua Zon), Nota SWFS (.TXT) & Data P-Q (.CSV) — v3.1
+// Modul Eksport Laporan Perbandingan .HTML Luar Talian (Dua Zon), Nota SWFS (.TXT) & Data P-Q (.CSV) — v3.2
 import { CONSTANTS, solveFanSystem } from './aeroEngine.js';
 
 function fmtSign(v, dec = 1) {
@@ -183,7 +183,7 @@ export function buildHTMLReport(rawRes, lockedA = null) {
 <html lang="ms">
 <head>
   <meta charset="UTF-8" />
-  <title>Laporan Studio CAD Kipas HVAC v3.1 — ${res.configCode}</title>
+  <title>Laporan Studio CAD Kipas HVAC v3.2 — ${res.configCode}</title>
   <style>
     * { box-sizing: border-box; }
     body { font-family: 'Segoe UI', Inter, Arial, sans-serif; color: #0f172a; max-width: 960px; margin: 20px auto; padding: 0 20px 40px; line-height: 1.5; background: #fff; font-size: 12.5px; }
@@ -221,7 +221,7 @@ export function buildHTMLReport(rawRes, lockedA = null) {
 <body>
   <div class="hdr">
     <div>
-      <h1>Laporan Kejuruteraan Kipas Paksi Industri HVAC (v3.1)</h1>
+      <h1>Laporan Kejuruteraan Kipas Paksi Industri HVAC (v3.2)</h1>
       <div class="meta">
         <span class="code-pill">${res.configCode}</span> &nbsp;|&nbsp;
         Dijana: ${ts} &nbsp;|&nbsp; Penyelesai: BEM 3D 9-Stesen + OGV + AMCA 201 SEF
@@ -345,7 +345,7 @@ export function buildHTMLReport(rawRes, lockedA = null) {
   <details>
     <summary>4.4 Had Kejujuran Model &amp; Jangkaan Sisihan Berbanding Simulasi SWFS 3D (±5% hingga ±15%)</summary>
     <table>
-      <tr><th>Aspek Fizikal</th><th>Andaian Enjin Analitikal v3.1</th><th>Fenomena Sebenar dalam SWFS 3D</th><th>Sisihan Jangkaan</th></tr>
+      <tr><th>Aspek Fizikal</th><th>Andaian Enjin Analitikal v3.2</th><th>Fenomena Sebenar dalam SWFS 3D</th><th>Sisihan Jangkaan</th></tr>
       <tr><td>Sifat Bendalir</td><td>Ketumpatan ρ malar (1.184 kg/m³)</td><td>Kebolehmampatan kecil apabila M<sub>tip</sub> &gt; 0.25</td><td>~1–3% pada kelajuan 2-kutub</td></tr>
       <tr><td>Aliran 3D &amp; Bucu</td><td>BEM kuasi-3D 9-stesen + korelasi OGV</td><td>Pusaran hujung &amp; interaksi olakan rotor-stator 3D penuh</td><td>±5–12% pada ΔP<sub>s</sub> &amp; Q<sub>op</sub></td></tr>
       <tr><td>System Effect (SEF)</td><td>Korelasi dinamik AMCA 201 (ΔK<sub>SEF</sub>)</td><td>Aliran sekunder 3D sebenar jika selekoh dimodelkan dalam CAD</td><td>±8–15% bergantung nisbah R/D</td></tr>
@@ -363,7 +363,7 @@ export function buildHTMLReport(rawRes, lockedA = null) {
       <li><strong>Boundary Conditions &amp; Goals:</strong> Tetapkan <em>Inlet Volume Flow = ${op.Q.toFixed(3)} m³/s</em> dan <em>Outlet Environment Pressure = 101,325 Pa</em>. Rekod Static/Total Pressure (Inlet &amp; Outlet) dan Torque (Z-axis).</li>
     </ol>
     <table>
-      <tr><th>Parameter Validasi Silang</th><th>Ramalan Studio CAD v3.1</th><th>Keputusan SWFS 3D</th><th>Sisihan (%) &amp; Catatan</th></tr>
+      <tr><th>Parameter Validasi Silang</th><th>Ramalan Studio CAD v3.2</th><th>Keputusan SWFS 3D</th><th>Sisihan (%) &amp; Catatan</th></tr>
       <tr><td>Tekanan Statik ΔP<sub>s</sub> (Pa) pada Q = ${op.Q.toFixed(2)} m³/s</td><td>${op.dpStatic.toFixed(1)} Pa</td><td></td><td></td></tr>
       <tr><td>Tekanan Jumlah ΔP<sub>t</sub> (Pa)</td><td>${op.dpTotal.toFixed(1)} Pa</td><td></td><td></td></tr>
       <tr><td>Tork Aci Rotor (N·m) / Kuasa Aci (W)</td><td>${op.torqueNm.toFixed(2)} N·m / ${op.pShaftW.toFixed(0)} W</td><td></td><td></td></tr>
@@ -382,7 +382,7 @@ export function exportHTMLReport(res, lockedA = null) {
 export function exportSWFSText(res) {
   const p = res.params;
   const op = res.op;
-  const txt = `=== RINGKASAN PARAMETER & PANDUAN SWFS (STUDIO CAD KIPAS HVAC v3.1) ===
+  const txt = `=== RINGKASAN PARAMETER & PANDUAN SWFS (STUDIO CAD KIPAS HVAC v3.2) ===
 Kod Konfigurasi : ${res.configCode}
 Tarikh          : ${new Date().toLocaleString('ms-MY')}
 

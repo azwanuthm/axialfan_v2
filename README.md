@@ -1,8 +1,8 @@
-# Studio CAD Kipas Paksi Industri HVAC (v3.1)
+# Studio CAD Kipas Paksi Industri HVAC (v3.2)
 
 Makmal maya berasaskan klien (*client-side*) untuk reka bentuk aerodinamik, akustik, struktur, **AMCA 201 System Effect Factor (SEF)**, dan penjanaan fail CAD **Multi-Body `.STEP` / `.STL`** bagi kipas paksi industri HVAC (*Vane-Axial* & *Tube-Axial*).
 
-## Naik Taraf Utama v3.1
+## Naik Taraf Utama v3.2
 - **Integrasi AMCA 201 System Effect Factor (SEF) di Tab 3:** Simulasikan kesan pemasangan tapak (selekoh 90° outlet pada 0%/25%/50% $L_{100\%}$, plenum tanpa bellmouth, selekoh rapat inlet) dengan pengiraan automatik $\Delta P_{\text{SEF}}$, $\Delta K_{\text{SEF}}$, dan panjang berkesan $L_{100\%}$, serta perbandingan visual lengkung $K_{\text{sys}}$ ideal vs $K_{\text{sys,eff}}$ pada graf P-Q.
 - **Pembaikan Kritikal CAD `.STEP` (`cad.worker.js`):**
   - Benaman pangkal stator/OGV (`0.85 × hubRadius`) dan dinding luar berkadar `wallThick * 0.5` — menghapuskan jurang terapung antara OGV dan pod motor.

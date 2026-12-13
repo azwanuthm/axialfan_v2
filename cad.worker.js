@@ -1,13 +1,24 @@
-// Web Worker OpenCascade WASM (Replicad) — Eksport Pepejal .STEP Multi-Body Sedia SWFS (v3.1)
-// Pembaikan v3.1: Stator rInner=0.85*hubRadius, benaman dinding wallThick*0.5, Tip Trim dinamik & Leading Edge C1 licin
+// Web Worker OpenCascade WASM (Replicad) — Eksport Pepejal .STEP Multi-Body Sedia SWFS (v3.2)
+// Naik taraf v3.2: Lengkungan B-Spline NURBS C2 tunggal + loft({ ruled: false }) (sifar jalur bersegi), benaman pangkal dinamik lancar & hab pembalut penuh
 import opencascade from 'replicad-opencascadejs/src/replicad_single.js';
 import opencascadeWasm from 'replicad-opencascadejs/src/replicad_single.wasm?url';
-import { setOC, draw, Plane, makeCylinder, makeCompound } from 'replicad';
+import {
+  setOC,
+  draw,
+  Plane,
+  makeCylinder,
+  makeCompound,
+  makeBSplineApproximation,
+  makeLine,
+  assembleWire,
+  loft
+} from 'replicad';
 import {
   c4Surfaces,
   transformSectionPoint,
   getChord,
   getHubDepthMm,
+  getRootEmbedMm,
   getStatorSection3D,
   lerp,
   clamp
@@ -24,8 +35,13 @@ async function initCAD() {
   ocLoaded = true;
 }
 
-// Catmull-Rom Cubic Bezier dengan jiran luar pilihan (prevPt, nextPt) untuk kesinambungan C1 di Leading Edge
-function drawSmoothCurve(pen, pts, prevPt = null, nextPt = null) {
+function toArr3(pt) {
+  if (Array.isArray(pt)) return [pt[0], pt[1], pt[2]];
+  return [pt.x, pt.y, pt.z];
+}
+
+// Sandaran 2D selamat sekiranya OpenCascade gagal membina B-Spline pada geometri ekstrem
+function drawSmoothCurveFallback(pen, pts, prevPt = null, nextPt = null) {
   for (let i = 0; i < pts.length - 1; i++) {
     const p0 = i === 0 ? (prevPt || pts[0]) : pts[i - 1];
     const p1 = pts[i];
@@ -37,74 +53,90 @@ function drawSmoothCurve(pen, pts, prevPt = null, nextPt = null) {
   }
 }
 
-function buildAirfoilSketchOnY(upperPts, lowerPts, yPos) {
-  // upperPts: [LE -> TE], lowerPts: [TE -> LE]
-  // Jiran sebenar seberang hidung (LE) untuk tangen C1 tanpa self-intersection:
-  const lePrevForUpper = lowerPts[lowerPts.length - 2];
-  const leNextForLower = upperPts[1];
+// Bina dawai (Wire) aerofoil 3D tunggal: SATU lengkungan B-Spline C2 (TE bawah -> LE -> TE atas) + 1 garisan TE
+function buildAirfoilWire3D(upper3D, lower3D) {
+  const lowerRev = lower3D.slice().reverse(); // TE_bawah -> ... -> LE
+  const combined = [...lowerRev, ...upper3D.slice(1)]; // ... -> TE_atas (tiada titik pendua pada LE)
+  const pts3D = combined.map((q) => [q.x, q.y, q.z]);
 
-  const pen = draw(upperPts[0]);
-  drawSmoothCurve(pen, upperPts, lePrevForUpper, null);
-  pen.lineTo(lowerPts[0]); // Tutup hujung Trailing Edge (tebal minimum DFM)
-  drawSmoothCurve(pen, lowerPts, null, leNextForLower);
+  const foilEdge = makeBSplineApproximation(pts3D, {
+    tolerance: 0.02,
+    degMin: 3,
+    degMax: 6
+  });
+
+  const pStart = toArr3(foilEdge.startPoint);
+  const pEnd = toArr3(foilEdge.endPoint);
+  const teEdge = makeLine(pEnd, pStart);
+  return assembleWire([foilEdge, teEdge]);
+}
+
+function buildAirfoilSketchFallback(upper3D, lower3D, yPos) {
+  const upper2D = upper3D.map((q) => [q.x, -q.z]);
+  const lower2D = lower3D.slice().reverse().map((q) => [q.x, -q.z]);
+  const lePrev = lower2D[lower2D.length - 2];
+  const leNext = upper2D[1];
+
+  const pen = draw(upper2D[0]);
+  drawSmoothCurveFallback(pen, upper2D, lePrev, null);
+  pen.lineTo(lower2D[0]);
+  drawSmoothCurveFallback(pen, lower2D, null, leNext);
   const drawing = pen.close();
 
   const plane = new Plane([0, yPos, 0], [1, 0, 0], [0, 1, 0]);
   return drawing.sketchOnPlane(plane);
 }
 
-function buildBladeSolid(p, rootEmbed = 0) {
-  const stations = 10;
-  const sketches = [];
-  const sList = [];
-
-  if (rootEmbed > 0) {
-    sList.push({ s: 0, yPos: p.hubRadius - rootEmbed });
+// Loft licin (ruled: false) menggunakan B-Spline tunggal dengan sandaran automatik
+function loftAirfoilSections(sections) {
+  try {
+    const wires = sections.map(({ upper3D, lower3D }) => buildAirfoilWire3D(upper3D, lower3D));
+    return loft(wires, { ruled: false });
+  } catch {
+    const sketches = sections.map(({ upper3D, lower3D, yPos }) =>
+      buildAirfoilSketchFallback(upper3D, lower3D, yPos)
+    );
+    return sketches[0].loftWith(sketches.slice(1), { ruled: false });
   }
-  for (let j = 0; j < stations; j++) {
-    const s = j / (stations - 1);
-    sList.push({ s, yPos: p.hubRadius + s * p.span });
-  }
+}
 
-  // Sambungan hujung dinamik mengikut sagitta kelengkungan silinder rTip supaya Tip Trim sentiasa bersih
+function buildBladeSolid(p, embedRoot = false) {
+  const rTip = p.hubRadius + p.span;
+  const sStart = embedRoot ? -getRootEmbedMm(p) / Math.max(10, p.span) : 0;
+
+  let sEnd = 1;
   if (p.tipTrim) {
-    const rTip = p.hubRadius + p.span;
     const cTip = getChord(1, p);
     const halfC = Math.min(rTip * 0.88, cTip * 0.62 + Math.abs(p.sweep) * 0.15);
     const sagitta = rTip - Math.sqrt(Math.max(4, rTip * rTip - halfC * halfC));
     const extFrac = Math.max(0.06, (sagitta + 6.0) / Math.max(20, p.span));
-    const sExt = 1 + Math.min(0.45, extFrac);
-    sList.push({ s: sExt, yPos: p.hubRadius + sExt * p.span });
+    sEnd = 1 + Math.min(0.45, extFrac);
   }
 
-  for (const { s, yPos } of sList) {
+  // 12 stesen monotonik lancar dari dalam hab (s < 0) hingga melepasi hujung bilah (s > 1) — tiada pendua s=0!
+  const nStations = 12;
+  const sections = [];
+
+  for (let j = 0; j < nStations; j++) {
+    const s = lerp(sStart, sEnd, j / (nStations - 1));
     const sc = clamp(s, 0, 1);
     const thick = lerp(p.rootThick, p.tipThick, sc);
     const camber = lerp(p.rootCamber, p.tipCamber, sc);
     const chord = getChord(sc, p);
-    const { upper, lower } = c4Surfaces(camber, thick, chord, p.teMin, 16);
+    const { upper, lower } = c4Surfaces(camber, thick, chord, p.teMin, 22);
 
-    const upperPts = upper.map((pt) => {
-      const q = transformSectionPoint(pt, s, p);
-      return [q.x, -q.z];
-    });
-    const lowerPts = lower
-      .slice()
-      .reverse()
-      .map((pt) => {
-        const q = transformSectionPoint(pt, s, p);
-        return [q.x, -q.z];
-      });
+    const upper3D = upper.map((pt) => transformSectionPoint(pt, s, p));
+    const lower3D = lower.map((pt) => transformSectionPoint(pt, s, p));
+    const yPos = p.hubRadius + s * p.span;
 
-    sketches.push(buildAirfoilSketchOnY(upperPts, lowerPts, yPos));
+    sections.push({ upper3D, lower3D, yPos });
   }
 
-  let blade = sketches[0].loftWith(sketches.slice(1));
+  let blade = loftAirfoilSections(sections);
 
   if (p.tipTrim) {
-    const rTip = p.hubRadius + p.span;
     const maxChord = Math.max(getChord(0.5, p), getChord(1, p));
-    const trimDepth = Math.max(480, (maxChord + Math.abs(p.axialLean)) * 4.5);
+    const trimDepth = Math.max(520, (maxChord + Math.abs(p.axialLean)) * 4.5);
     const trimCyl = makeCylinder(rTip, trimDepth, [0, 0, -trimDepth / 2], [0, 0, 1]);
     blade = blade.intersect(trimCyl);
   }
@@ -122,10 +154,9 @@ function buildEllipsoidSpinner(radius, length, zBase) {
 
 function buildRotorSolid(p) {
   const hubDepth = getHubDepthMm(p);
-  const rootEmbed = Math.min(12, p.hubRadius * 0.25);
 
-  self.postMessage({ type: 'progress', message: 'Membina bilah C4 (NURBS C1 & Tip Trim Dinamik)...' });
-  const masterBlade = buildBladeSolid(p, rootEmbed);
+  self.postMessage({ type: 'progress', message: 'Membina bilah C4 (B-Spline NURBS C2 & Benaman Dinamik)...' });
+  const masterBlade = buildBladeSolid(p, true);
 
   self.postMessage({ type: 'progress', message: 'Membina hab rotor & spinner...' });
   let rotor = makeCylinder(p.hubRadius, hubDepth, [0, 0, -hubDepth / 2], [0, 0, 1]);
@@ -151,20 +182,17 @@ function buildRotorSolid(p) {
 }
 
 function buildStatorVaneSolid(p, zCenter, wallThick) {
-  // v3.1: Tanam kukuh ke dalam pod motor (0.85 * hubRadius < 0.96 * hubRadius) & separuh tebal dinding duct
   const rInner = p.hubRadius * 0.85;
   const rOuter = p.hubRadius + p.span + p.tipClearance + wallThick * 0.55;
-  const stations = [0, 0.5, 1];
-  const sketches = [];
+  const stations = [0, 0.25, 0.5, 0.75, 1];
+  const sections = [];
 
   for (const s of stations) {
     const yPos = lerp(rInner, rOuter, s);
-    const sec = getStatorSection3D(s, p, zCenter, 12, rInner, rOuter);
-    const upperPts = sec.upper.map((q) => [q.x, -q.z]);
-    const lowerPts = sec.lower.slice().reverse().map((q) => [q.x, -q.z]);
-    sketches.push(buildAirfoilSketchOnY(upperPts, lowerPts, yPos));
+    const sec = getStatorSection3D(s, p, zCenter, 18, rInner, rOuter);
+    sections.push({ upper3D: sec.upper, lower3D: sec.lower, yPos });
   }
-  return sketches[0].loftWith(sketches.slice(1));
+  return loftAirfoilSections(sections);
 }
 
 function buildDuctAndStatorSolid(p) {
@@ -191,7 +219,7 @@ function buildDuctAndStatorSolid(p) {
   let casing = outerCyl.fuse(fFront).fuse(fBack).cut(innerCut);
 
   if (p.statorMode !== 'none') {
-    self.postMessage({ type: 'progress', message: `Membina ${p.statorCount} bilah ${p.statorMode.toUpperCase()} & pod motor...` });
+    self.postMessage({ type: 'progress', message: `Membina ${p.statorCount} bilah ${p.statorMode.toUpperCase()} B-Spline & pod motor...` });
     const podLen = p.statorChord + 20;
     const podZStart = statorZCenter - podLen / 2;
     let statorHub = makeCylinder(p.hubRadius * 0.96, podLen, [0, 0, podZStart], [0, 0, 1]);
@@ -225,8 +253,8 @@ self.onmessage = async (e) => {
 
     let shape;
     if (mode === 'blade') {
-      self.postMessage({ type: 'progress', message: 'Membina pepejal satu bilah C4...' });
-      shape = buildBladeSolid(params, 0);
+      self.postMessage({ type: 'progress', message: 'Membina pepejal satu bilah C4 (B-Spline)...' });
+      shape = buildBladeSolid(params, false);
     } else if (mode === 'rotor') {
       shape = buildRotorSolid(params);
     } else if (mode === 'stator_duct') {

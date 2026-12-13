@@ -1,10 +1,11 @@
-// Pembina Geometri 3D Three.js (v3.1) — Pemisahan kemas kini aliran & lapisan sentiasa sah untuk eksport STL
+// Pembina Geometri 3D Three.js (v3.2) — Benaman Pangkal Dinamik Sepadan .STEP, Resolusi Tinggi (32×48) & Normal Licin
 import * as THREE from 'three';
 import {
   c4Surfaces,
   transformSectionPoint,
   getChord,
   getHubDepthMm,
+  getRootEmbedMm,
   getStatorSection3D,
   lerp,
   clamp
@@ -33,35 +34,42 @@ function clampToTipRadius(q, rTip, enabled) {
 
 function getAeroColor(s, stations) {
   if (!stations || stations.length === 0) return new THREE.Color(0x94a3b8);
-  const idx = clamp(Math.round(s * (stations.length - 1)), 0, stations.length - 1);
+  const idx = clamp(Math.round(clamp(s, 0, 1) * (stations.length - 1)), 0, stations.length - 1);
   const st = stations[idx];
   if (st.aoaDeg > st.aoaStall || st.aoaDeg < -2.0) return new THREE.Color(0xef4444);
   if (st.aoaDeg > st.aoaStall - 2.5 || st.aoaDeg < 0.5) return new THREE.Color(0xf59e0b);
   return new THREE.Color(0x10b981);
 }
 
-function buildBladeGeometry(p, stations, useHeatmap) {
-  const nStations = 18;
+function buildBladeGeometry(p, stations, useHeatmap, embedRoot = true) {
+  const nStations = 32;
+  const count = 48;
+  const n = count * 2;
   const rTip = p.hubRadius + p.span;
+  const sStart = embedRoot ? -getRootEmbedMm(p) / Math.max(10, p.span) : 0;
+
   const positions = [];
   const colors = [];
   const indices = [];
-  const count = 30;
-  const n = count * 2;
+  const firstRing = [];
+  const lastRing = [];
 
   for (let j = 0; j < nStations; j++) {
-    const s = j / (nStations - 1);
-    const thick = lerp(p.rootThick, p.tipThick, s);
-    const camber = lerp(p.rootCamber, p.tipCamber, s);
-    const chord = getChord(s, p);
+    const s = lerp(sStart, 1.0, j / (nStations - 1));
+    const sc = clamp(s, 0, 1);
+    const thick = lerp(p.rootThick, p.tipThick, sc);
+    const camber = lerp(p.rootCamber, p.tipCamber, sc);
+    const chord = getChord(sc, p);
     const { upper, lower } = c4Surfaces(camber, thick, chord, p.teMin, count);
     const profile = [...upper.slice().reverse(), ...lower.slice(1)];
-    const col = getAeroColor(s, stations);
+    const col = getAeroColor(sc, stations);
 
     for (const pt of profile) {
       const q = clampToTipRadius(transformSectionPoint(pt, s, p), rTip, p.tipTrim);
       positions.push(q.x, q.y, q.z);
       if (useHeatmap) colors.push(col.r, col.g, col.b);
+      if (j === 0) firstRing.push(q);
+      if (j === nStations - 1) lastRing.push(q);
     }
   }
 
@@ -76,24 +84,37 @@ function buildBladeGeometry(p, stations, useHeatmap) {
     }
   }
 
-  const rc = transformSectionPoint({ x: 0.45, y: 0 }, 0, p);
-  const rootIdx = positions.length / 3;
-  positions.push(rc.x, rc.y, rc.z);
+  // Penutup pangkal & hujung menggunakan puncak berasingan supaya normal permukaan bilah kekal licin
   const colR = getAeroColor(0, stations);
+  const rc = transformSectionPoint({ x: 0.45, y: 0 }, sStart, p);
+  const rootCenter = positions.length / 3;
+  positions.push(rc.x, rc.y, rc.z);
   if (useHeatmap) colors.push(colR.r, colR.g, colR.b);
 
-  const tc = clampToTipRadius(transformSectionPoint({ x: 0.45, y: 0 }, 1, p), rTip, p.tipTrim);
-  const tipIdx = positions.length / 3;
-  positions.push(tc.x, tc.y, tc.z);
-  const colT = getAeroColor(1, stations);
-  if (useHeatmap) colors.push(colT.r, colT.g, colT.b);
-
+  const rootRingStart = positions.length / 3;
+  for (const q of firstRing) {
+    positions.push(q.x, q.y, q.z);
+    if (useHeatmap) colors.push(colR.r, colR.g, colR.b);
+  }
   for (let i = 0; i < n; i++) {
     const ni = (i + 1) % n;
-    indices.push(rootIdx, ni, i);
-    const a = (nStations - 1) * n + i;
-    const b = (nStations - 1) * n + ni;
-    indices.push(tipIdx, a, b);
+    indices.push(rootCenter, rootRingStart + ni, rootRingStart + i);
+  }
+
+  const colT = getAeroColor(1, stations);
+  const tc = clampToTipRadius(transformSectionPoint({ x: 0.45, y: 0 }, 1, p), rTip, p.tipTrim);
+  const tipCenter = positions.length / 3;
+  positions.push(tc.x, tc.y, tc.z);
+  if (useHeatmap) colors.push(colT.r, colT.g, colT.b);
+
+  const tipRingStart = positions.length / 3;
+  for (const q of lastRing) {
+    positions.push(q.x, q.y, q.z);
+    if (useHeatmap) colors.push(colT.r, colT.g, colT.b);
+  }
+  for (let i = 0; i < n; i++) {
+    const ni = (i + 1) % n;
+    indices.push(tipCenter, tipRingStart + i, tipRingStart + ni);
   }
 
   const geo = new THREE.BufferGeometry();
@@ -109,11 +130,11 @@ function buildBladeRibs(p, clipPlanes) {
   const rTip = p.hubRadius + p.span;
   const ribMat = new THREE.LineBasicMaterial({ color: 0x2563eb, clippingPlanes: clipPlanes });
 
-  for (const s of [0.03, 0.5, 0.97]) {
+  for (const s of [0.05, 0.5, 0.97]) {
     const thick = lerp(p.rootThick, p.tipThick, s);
     const camber = lerp(p.rootCamber, p.tipCamber, s);
     const chord = getChord(s, p);
-    const { upper, lower } = c4Surfaces(camber, thick, chord, p.teMin, 22);
+    const { upper, lower } = c4Surfaces(camber, thick, chord, p.teMin, 32);
     const profile = [...upper.slice().reverse(), ...lower.slice(1)];
     const pts = profile.map((pt) => {
       const q = clampToTipRadius(transformSectionPoint(pt, s, p), rTip, p.tipTrim);
@@ -127,13 +148,13 @@ function buildBladeRibs(p, clipPlanes) {
 }
 
 function buildStatorVaneGeometry(p, zCenter) {
-  const nStations = 8;
-  const count = 16;
+  const nStations = 14;
+  const count = 28;
   const n = count * 2;
   const positions = [];
   const indices = [];
-  const rInner = p.hubRadius * 0.90;
-  const rOuter = p.hubRadius + p.span + p.tipClearance + 2;
+  const rInner = p.hubRadius * 0.85;
+  const rOuter = p.hubRadius + p.span + p.tipClearance + 2.5;
 
   for (let j = 0; j < nStations; j++) {
     const s = j / (nStations - 1);
@@ -254,9 +275,9 @@ export function rebuildScene3D(res, viewer, opts) {
     clippingPlanes: clipPlanes
   });
 
-  // 1. ROTOR
-  const bladeGeo = buildBladeGeometry(p, res.op.stations, opts.showHeatmap);
-  viewer.singleBladeGroup.add(new THREE.Mesh(bladeGeo.clone(), bladeMat.clone()));
+  // 1. ROTOR (pangkal bilah kini tertanam kukuh ke dalam hab, sepadan dengan .STEP)
+  const bladeGeo = buildBladeGeometry(p, res.op.stations, opts.showHeatmap, true);
+  viewer.singleBladeGroup.add(new THREE.Mesh(buildBladeGeometry(p, res.op.stations, false, false), bladeMat.clone()));
 
   for (let i = 0; i < p.blades; i++) {
     const wrap = new THREE.Group();
@@ -269,14 +290,14 @@ export function rebuildScene3D(res, viewer, opts) {
     viewer.rotorGroup.add(wrap);
   }
 
-  const hubMesh = new THREE.Mesh(new THREE.CylinderGeometry(p.hubRadius, p.hubRadius, hubDepth, 48), hubMat);
+  const hubMesh = new THREE.Mesh(new THREE.CylinderGeometry(p.hubRadius, p.hubRadius, hubDepth, 64), hubMat);
   hubMesh.rotation.x = Math.PI / 2;
   hubMesh.castShadow = true;
   viewer.rotorGroup.add(hubMesh);
 
   if (p.shaftBore > 0) {
     const boreRing = new THREE.Mesh(
-      new THREE.CylinderGeometry(p.shaftBore / 2, p.shaftBore / 2, hubDepth + 1.5, 28),
+      new THREE.CylinderGeometry(p.shaftBore / 2, p.shaftBore / 2, hubDepth + 1.5, 32),
       new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.8, clippingPlanes: clipPlanes })
     );
     boreRing.rotation.x = Math.PI / 2;
@@ -284,7 +305,7 @@ export function rebuildScene3D(res, viewer, opts) {
   }
 
   if (p.spinnerRatio > 0.05) {
-    const spinGeo = new THREE.SphereGeometry(p.hubRadius, 48, 24, 0, Math.PI * 2, 0, Math.PI / 2);
+    const spinGeo = new THREE.SphereGeometry(p.hubRadius, 64, 32, 0, Math.PI * 2, 0, Math.PI / 2);
     spinGeo.scale(1, p.spinnerRatio, 1);
     const spinMesh = new THREE.Mesh(spinGeo, hubMat);
     spinMesh.rotation.x = Math.PI / 2;
@@ -293,7 +314,7 @@ export function rebuildScene3D(res, viewer, opts) {
     viewer.rotorGroup.add(spinMesh);
   }
 
-  // 2. SELONGSONG (DUCT) + OGV / TOPANG — sentiasa dibina, cuma kawal .visible supaya STL tidak pernah kosong!
+  // 2. SELONGSONG (DUCT) + OGV / TOPANG
   const rInner = rTip + p.tipClearance;
   const wallThick = Math.max(5, Math.round(rInner * 0.032));
   const rOuter = rInner + wallThick;
@@ -340,7 +361,7 @@ export function rebuildScene3D(res, viewer, opts) {
     });
 
     const podMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(p.hubRadius * 0.96, p.hubRadius * 0.96, podLen, 40),
+      new THREE.CylinderGeometry(p.hubRadius * 0.96, p.hubRadius * 0.96, podLen, 48),
       new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5, metalness: 0.3, clippingPlanes: clipPlanes })
     );
     podMesh.rotation.x = Math.PI / 2;

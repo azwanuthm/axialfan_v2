@@ -1,4 +1,4 @@
-// Modul Geometri & Kinematik Teras (Single Source of Truth untuk Three.js, BEM & OpenCascade .STEP — v3.1)
+// Modul Geometri & Kinematik Teras (Single Source of Truth untuk Three.js, BEM & OpenCascade .STEP — v3.2)
 
 export function lerp(a, b, t) {
   return a + (b - a) * t;
@@ -104,12 +104,6 @@ export function getBladeTwistDeg(s, p) {
   return clamp(betaDes + p.designAoA, 8, 72);
 }
 
-export function getHubDepthMm(p) {
-  const rootTwist = getBladeTwistDeg(0, p);
-  const axialProj = p.rootChord * Math.sin((rootTwist * Math.PI) / 180);
-  return Math.max(36, axialProj * 1.28 + 10, p.rootChord * 0.95);
-}
-
 export function c4Surfaces(camberPct, thicknessPct, chordMm, teMinMm, count = 24) {
   const h = camberPct / 100;
   const t = thicknessPct / 100;
@@ -149,12 +143,49 @@ export function c4Surfaces(camberPct, thicknessPct, chordMm, teMinMm, count = 24
   return { upper, lower };
 }
 
+// Transformasi 3D dengan ekstrapolasi C1 lancar apabila s < 0 (dalam hab) dan s > 1 (sambungan tip trim)
 export function transformSectionPoint(pt, s, p) {
-  const sc = clamp(s, 0, 1);
-  const chord = getChord(sc, p);
-  const twistDeg = getBladeTwistDeg(sc, p);
-  const { offset: sweepOffset } = getSweepData(sc, p);
-  const leanOffset = p.axialLean * Math.pow(sc, 1.5);
+  let chord;
+  let twistDeg;
+  let sweepOffset;
+  let leanOffset;
+
+  if (s < 0) {
+    const ds = 0.05;
+    const c0 = getChord(0, p);
+    const c1 = getChord(ds, p);
+    chord = clamp(c0 + s * ((c1 - c0) / ds), c0 * 0.78, c0 * 1.25);
+
+    const t0 = getBladeTwistDeg(0, p);
+    const t1 = getBladeTwistDeg(ds, p);
+    twistDeg = clamp(t0 + s * ((t1 - t0) / ds), 8, 74);
+
+    const sw0 = getSweepData(0, p).offset;
+    const sw1 = getSweepData(ds, p).offset;
+    sweepOffset = sw0 + s * ((sw1 - sw0) / ds);
+
+    leanOffset = 0;
+  } else if (s > 1) {
+    const ds = 0.05;
+    const c1 = getChord(1, p);
+    const c0 = getChord(1 - ds, p);
+    chord = clamp(c1 + (s - 1) * ((c1 - c0) / ds), c1 * 0.75, c1 * 1.35);
+
+    const t1 = getBladeTwistDeg(1, p);
+    const t0 = getBladeTwistDeg(1 - ds, p);
+    twistDeg = clamp(t1 + (s - 1) * ((t1 - t0) / ds), 6, 74);
+
+    const sw1 = getSweepData(1, p).offset;
+    const sw0 = getSweepData(1 - ds, p).offset;
+    sweepOffset = sw1 + (s - 1) * ((sw1 - sw0) / ds);
+
+    leanOffset = p.axialLean * (1 + 1.5 * (s - 1));
+  } else {
+    chord = getChord(s, p);
+    twistDeg = getBladeTwistDeg(s, p);
+    sweepOffset = getSweepData(s, p).offset;
+    leanOffset = p.axialLean * Math.pow(s, 1.5);
+  }
 
   const pitchAxis = 0.45;
   const x = (pt.x - pitchAxis) * chord;
@@ -166,6 +197,65 @@ export function transformSectionPoint(pt, s, p) {
   const y = p.hubRadius + s * p.span;
 
   return { x: xr, y, z: zr, chord };
+}
+
+// Kira kedalaman benaman pangkal dinamik (mm) supaya hujung LE & TE sentiasa tertanam penuh ke dalam silinder hab
+export function getRootEmbedMm(p) {
+  const chord = getChord(0, p);
+  const { upper, lower } = c4Surfaces(p.rootCamber, p.rootThick, chord, p.teMin, 16);
+  let maxAbsX = 0;
+
+  for (const pt of upper) {
+    const q = transformSectionPoint(pt, 0, p);
+    if (Math.abs(q.x) > maxAbsX) maxAbsX = Math.abs(q.x);
+  }
+  for (const pt of lower) {
+    const q = transformSectionPoint(pt, 0, p);
+    if (Math.abs(q.x) > maxAbsX) maxAbsX = Math.abs(q.x);
+  }
+
+  const rHub = p.hubRadius;
+  const safeX = Math.min(rHub * 0.92, maxAbsX);
+  const sagitta = rHub - Math.sqrt(Math.max(1, rHub * rHub - safeX * safeX));
+  // Elakkan pangkal bilah menembusi dinding lubang aci (shaft bore)
+  const maxSafeEmbed = Math.max(10, rHub - (p.shaftBore * 0.5 + 4.5));
+  return clamp(sagitta + 10, 12, Math.min(rHub * 0.52, maxSafeEmbed));
+}
+
+// Imbas julat paksi [zMin, zMax] sebenar pangkal bilah supaya hab sentiasa membalut keseluruhan pangkal
+export function getHubEnvelope(p) {
+  const embed = getRootEmbedMm(p);
+  const sEmbed = -embed / Math.max(10, p.span);
+  let zMin = Infinity;
+  let zMax = -Infinity;
+
+  for (const sVal of [sEmbed, 0]) {
+    const chord = getChord(0, p);
+    const { upper, lower } = c4Surfaces(p.rootCamber, p.rootThick, chord, p.teMin, 16);
+    for (const pt of upper) {
+      const q = transformSectionPoint(pt, sVal, p);
+      if (q.z < zMin) zMin = q.z;
+      if (q.z > zMax) zMax = q.z;
+    }
+    for (const pt of lower) {
+      const q = transformSectionPoint(pt, sVal, p);
+      if (q.z < zMin) zMin = q.z;
+      if (q.z > zMax) zMax = q.z;
+    }
+  }
+
+  const margin = Math.max(8, p.rootChord * 0.14);
+  const halfDepth = Math.max(
+    20,
+    Math.abs(zMin) + margin,
+    Math.abs(zMax) + margin,
+    p.rootChord * 0.52
+  );
+  return { hubDepth: halfDepth * 2, zMin, zMax, embed };
+}
+
+export function getHubDepthMm(p) {
+  return getHubEnvelope(p).hubDepth;
 }
 
 export function getStatorSection3D(s, p, zCenter, nPts = 16, rStartOverride = null, rEndOverride = null) {
